@@ -1,0 +1,68 @@
+module cambia_de_sitio level 1
+
+// `l.swap(i, j)` cambia de sitio dos elementos sin copiarlos: también los que no se copian.
+type Ficha {
+    nombre: Text,
+    notas: List[U8],
+}
+
+type Sala {
+    fichas: List[Ficha],
+    tres: Array[U8, 3],
+}
+
+/// Más de lo que cabe en un registro del procesador.
+type Ancha {
+    a: U64,
+    b: U64,
+    c: U64,
+    d: F64,
+    e: Text,
+}
+
+type Primero = List[I64] where value.len() == 0 or value[0] == 1
+
+fn al_reves[T](l: mut List[T]) {
+    let n = l.len();
+    for i in 0..n / 2 { l.swap(i, n - 1 - i); }
+}
+
+fn de_array[T: Copy, N: Size](a: mut Array[T, N]) { if N > 1 { a.swap(0, N - 1); } }
+
+fn una(l: mut List[Text], i: I32, j: U8) { l.swap(i, j); }
+
+fn main(args: List[Text], out: Key[Console]) effects { console.print, alloc } {
+    let mut l = ["a", "b", "c", "d", "e"];
+    al_reves(mut l);
+    l.swap(1, 1);
+    una(mut l, 0, 4);
+    out.print(f"{l}");
+
+    let mut s = Sala {
+        fichas: [Ficha { nombre: "una", notas: [1] }, Ficha { nombre: "otra", notas: [2, 3] }],
+        tres: [1, 2, 3],
+    };
+    s.fichas.swap(0, 1);
+    s.fichas[0].notas.swap(0, 1);
+    s.tres.swap(0, 2);
+    de_array(mut s.tres);
+    de_array(mut s.tres);
+    out.print(f"{s}");
+
+    let mut anchas = [Ancha { a: n, b: 2, c: 3, d: 0.5, e: f"la {n}" } for n in 0..3];
+    anchas.swap(0, 2);
+    anchas.swap(1, 1);
+    out.print(f"{[x.a for x in anchas]} {[x.e.copy() for x in anchas]}");
+
+    let mut dobles = [[1, 2], [3], []];
+    dobles.swap(0, 2);
+    dobles[2].swap(1, 0);
+    out.print(f"{dobles}");
+
+    let mut bits = [true, false];
+    bits.swap(0, 1);
+    let mut p: Primero = [1, 2, 1];
+    p.swap(0, 2);
+    out.print(f"{bits} {p}");
+    if args.is_empty() { p.swap(0, 1); }
+}

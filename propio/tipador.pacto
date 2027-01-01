@@ -1112,7 +1112,7 @@ fn metodo(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
     let recibe = match m {
         "push" | "unwrap_or" => el,
         "contains" => if de_texto { b.texto } else { el },
-        "get" | "insert" | "remove" | "truncate" => b.u64,
+        "get" | "insert" | "remove" | "truncate" | "swap" => b.u64,
         "split" | "starts_with" | "ends_with" | "join" => b.texto,
         _ => 0,
     };
@@ -1120,10 +1120,11 @@ fn metodo(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
     let mut todos = [r];
     for k in 0..xs.len() {
         // Lo que se mete con `insert` va detrás de su sitio.
-        let recibe = if k == 1 { el } else { recibe };
-        let x = expresion(mut t, xs[k], recibe, k == 1 or m in ["push", "unwrap_or"]);
+        let mete = k == 1 and m == "insert";
+        let recibe = if mete { el } else { recibe };
+        let x = expresion(mut t, xs[k], recibe, mete or m in ["push", "unwrap_or"]);
         let donde = ficha(ref t.c, hijo(ref t.c, n, k + 1));
-        todos.push(if k == 0 and m in ["get", "insert", "remove"] {
+        todos.push(if not mete and m in ["get", "insert", "remove", "swap"] {
             a_su_base(mut t, x, donde)
         } else {
             lleva(mut t, x, recibe, donde)
@@ -1141,7 +1142,7 @@ fn lo_que_da(t: mut Tipador, m: ref Text, br: U32, el: U32) -> U32 effects { all
         "len" | "byte_len" | "hash" => b.u64,
         "con_cero" | "utf8" => base.uno(mut t.c, opcion, b.texto),
         "bytes" => base.uno(mut t.c, lista, b.u8),
-        "push" | "insert" | "truncate" => b.unidad,
+        "push" | "insert" | "truncate" | "swap" => b.unidad,
         "remove" => el,
         "pop" | "get" => base.uno(mut t.c, opcion, el),
         "take" => br,

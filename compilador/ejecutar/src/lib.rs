@@ -1256,6 +1256,18 @@ impl<'p> Interprete<'p> {
                 self.tras_cambio(recv, &lugar, pos)?;
                 r
             }
+            "swap" => {
+                let sitio = |k: usize| if let Some(Valor::Int(i)) = a.get(k) { *i } else { -1 };
+                let (i, j) = (sitio(0), sitio(1));
+                self.cabe(&lugar, i, pos)?;
+                let Some(l) = self.cabe(&lugar, j, pos)? else { return Ok(Valor::Unit) };
+                l.borrow_mut().swap(i as usize, j as usize);
+                let (f, lab) = (self.fn_actual(), self.label(&r));
+                let como = fmt_expr(recv);
+                self.emit("cambio", vec![("fn", f), ("var", json!(como)), ("destino", json!(format!("{como}.swap(…)"))), ("valor", json!(lab))]);
+                self.tras_cambio(recv, &lugar, pos)?;
+                Valor::Unit
+            }
             "push" | "pop" | "insert" | "remove" | "truncate" => {
                 let Valor::List(l) = &r else { return Ok(Valor::Unit) };
                 let hay = l.borrow().len();

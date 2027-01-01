@@ -2292,7 +2292,7 @@ fn aridad(m: ref Text) -> Option[U64] effects { alloc } {
     match m {
         "push" | "remove" | "truncate" | "get" | "contains" | "split" | "starts_with" | "ends_with" | "join"
         | "unwrap_or" => Some(1),
-        "insert" => Some(2),
+        "insert" | "swap" => Some(2),
         "len" | "is_empty" | "pop" | "take" | "lines" | "trim" | "to_upper" | "to_lower" | "parse_float" | "to_text"
         | "copy" | "{}" | "byte_len" | "bytes" | "utf8" | "con_cero" | "es_nulo" | "is_some" | "is_none" | "is_ok"
         | "is_err" | "to_f64" | "to_f32" | "to_i64" | "sqrt" | "abs" | "hash" => Some(0),
@@ -2331,7 +2331,7 @@ fn lo_tiene(c: ref Comprobador, m: ref Text, n: U32) -> Bool effects { alloc } {
     match m {
         "len" | "is_empty" | "contains" => lista or text or n == c.t.s.array,
         "push" | "pop" | "insert" | "remove" | "truncate" | "utf8" | "join" => lista,
-        "get" => lista or n == c.t.s.array,
+        "get" | "swap" => lista or n == c.t.s.array,
         "take" | "is_some" | "is_none" | "unwrap_or" => n == c.t.s.opcion,
         "is_ok" | "is_err" => n == c.t.s.resultado,
         "es_nulo" => n == c.t.s.cptr,
@@ -2677,7 +2677,7 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         let suyo = match m {
             "push" => el,
             "insert" => if k == 1 { el } else { c.t.b.u64 },
-            "remove" | "truncate" => c.t.b.u64,
+            "remove" | "truncate" | "swap" => c.t.b.u64,
             "contains" => if es_texto { text } else { el },
             "split" | "starts_with" | "ends_with" | "join" => text,
             "get" => c.t.b.u64,
@@ -2687,7 +2687,7 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         let que = match m {
             "push" => "el elemento",
             "insert" => if k == 1 { "el elemento" } else { "el índice" },
-            "remove" => "el índice",
+            "remove" | "swap" => "el índice",
             "truncate" => "cuántos quedan",
             "contains" => "lo que se busca",
             "split" => "lo que separa",
@@ -2717,7 +2717,7 @@ fn lo_que_da(c: mut Comprobador, m: ref Text, r: U32, primero: U32) -> U32 effec
         "len" | "byte_len" | "hash" => c.t.b.u64,
         "bytes" => uno(mut c, lista, u8),
         "con_cero" | "utf8" => uno(mut c, opcion, text),
-        "push" | "insert" | "truncate" => c.t.b.unidad,
+        "push" | "insert" | "truncate" | "swap" => c.t.b.unidad,
         "remove" => elemento(ref c, r),
         "pop" => {
             let el = elemento(ref c, r);

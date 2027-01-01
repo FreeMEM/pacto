@@ -1,0 +1,46 @@
+module compilador.oro.genericos.ordenar level 1
+
+// `bibliotecas/ordena.pacto`: una lista de números o textos, o de lo que sea por una clave.
+use bibliotecas.ordena
+
+type Ficha {
+    nombre: Text,
+    edad: U8,
+}
+
+fn main(out: Key[Console]) effects { console.print, alloc } {
+    let mut notas = [7.5, -2.0, 10.0, 0.0, 7.5];
+    ordena.lista(mut notas);
+    out.print(f"{notas}");
+    ordena.al_reves(mut notas);
+    out.print(f"{notas}");
+
+    let mut palabras = "el perro de san roque no tiene rabo".split(" ");
+    ordena.lista(mut palabras);
+    out.print(palabras.join(" "));
+
+    // Los de la misma edad siguen en el orden en que estaban.
+    let mut gente = [
+        Ficha { nombre: "Ana", edad: 31 },
+        Ficha { nombre: "Luis", edad: 8 },
+        Ficha { nombre: "Eva", edad: 31 },
+        Ficha { nombre: "Blas", edad: 8 },
+        Ficha { nombre: "Zoe", edad: 2 },
+    ];
+    ordena.por(mut gente, [x.edad for x in gente]);
+    out.print(f"{[x.nombre.copy() for x in gente]}");
+    for i in ordena.sitios(ref [x.nombre.copy() for x in gente]) { out.print(f"{gente[i].nombre}: {gente[i].edad}"); }
+
+    let mut nada: List[Text] = [];
+    ordena.lista(mut nada);
+    ordena.por(mut nada, [0; 0]);
+    ordena.al_reves(mut nada);
+    out.print(f"{nada}");
+
+    // Con un NaN no hay orden, pero no se pierde nada ni se para.
+    let cero = 0.0;
+    let mut raros = [if i % 7 == 3 { cero / cero } else { 50.0 - i.to_f64() } for i in 0..50];
+    ordena.lista(mut raros);
+    out.print(f"{raros.len()} {count(x != x for x in raros)}");
+    ordena.por(mut gente, [1]);
+}

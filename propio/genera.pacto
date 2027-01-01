@@ -6,6 +6,7 @@ module propio.genera level 1
 // Las que hay que soltar llevan al lado una marca, `%fN`. Nada de esto deja comportamiento sin definir: lo que pueda fallar
 // se comprueba antes, y no se usa `nsw`, `nuw`, `inbounds` ni `fast-math`.
 
+use bibliotecas.ordena
 use propio.analizador
 use propio.arranque
 use propio.arranque.{Destino}
@@ -1179,6 +1180,7 @@ fn metodo(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { all
         "insert" => mete(mut g, mut x, o, arg(ref g, ref p, 2), otro, moldes.arg(ref g, t, 0)),
         "remove" => quita(mut g, mut x, o, otro, moldes.arg(ref g, t, 0)),
         "pop" => saca(mut g, mut x, o, moldes.arg(ref g, t, 0), k),
+        "swap" => cambia_de_sitio(mut g, mut x, o, otro, t),
         "take" => {
             let suyo = ty(mut g, k);
             let d = apunta(mut g, mut x, o);
@@ -1338,6 +1340,22 @@ fn quita(g: mut Gen, x: mut Escribe, l: U32, sitio: U32, a: U32) -> Text effects
     corre(mut x.c, ref e, ref otro, ref menos, ref i, bytes);
     linea(mut x.c, f"store i64 {menos}, ptr {en}");
     v
+}
+
+/// Lo que hay en `a` pasa a `b`, y al revés. Son del tipo `t`, y pueden ser el mismo sitio.
+fn cambia_de_sitio(g: mut Gen, x: mut Escribe, a: U32, b: U32, t: U32) -> Text effects { alloc } {
+    let p = apunta(mut g, mut x, a);
+    let q = apunta(mut g, mut x, b);
+    let mut v = lee_de(mut g, mut x.c, t, ref p);
+    let w = lee_de(mut g, mut x.c, t, ref q);
+    if grande(mut g, t) {
+        let como = ty(mut g, t);
+        v = reserva(mut x.c, ref como);
+        guarda(mut g, mut x.c, t, ref p, ref v);
+    }
+    guarda(mut g, mut x.c, t, ref w, ref p);
+    guarda(mut g, mut x.c, t, ref v, ref q);
+    "0"
 }
 
 /// `l.pop()`, que da un `Option` de tipo `k`.
@@ -1874,22 +1892,14 @@ fn llama_a_main(g: mut Gen, c: mut Cuerpo, k: U64, carpeta: ref Text) -> Text ef
 
 /// En orden, como las lleva el programa.
 fn ordenadas(l: ref List[Text]) -> List[Text] effects { alloc } {
-    let mut da: List[Text] = [];
-    for t in l {
-        let mut j = da.len();
-        while j > 0 and da[j - 1] > t { j -= 1; }
-        da.insert(j, t.copy());
-    }
+    let mut da = l.copy();
+    ordena.lista(mut da);
     da
 }
 
 /// Las declaraciones de C, por el nombre de cada función.
 fn las_de_fuera(g: ref Gen) -> List[Text] effects { alloc } {
-    let mut da: List[Text] = [];
-    for n in ordenadas(ref g.de_fuera) {
-        for k, x in g.de_fuera { if x == n { da.push(g.como_son[k].copy()); } }
-    }
-    da
+    [g.como_son[k].copy() for k in ordena.sitios(ref g.de_fuera)]
 }
 
 /// Escribe un programa, por líneas. De cada fichero, dónde está y su texto; el primero es el de entrada.

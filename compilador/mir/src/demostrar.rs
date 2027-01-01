@@ -1268,7 +1268,7 @@ impl Analisis<'_> {
                             nuevos.push(Hecho { a: lt, b: xt, estricto: false });
                         }
                     }
-                    Valor::Intr(n, args, _) if !matches!(n.as_str(), "m.en_rango" | "m.une" | "m.contains" | "m.join") => {
+                    Valor::Intr(n, args, _) if !matches!(n.as_str(), "m.en_rango" | "m.une" | "m.contains" | "m.join" | "m.swap") => {
                         // Cualquier otra operación puede cambiar el largo de las listas que recibe.
                         for a in args {
                             if let Op::Lugar(l) = a

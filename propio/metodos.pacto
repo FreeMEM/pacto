@@ -202,6 +202,18 @@ pub fn hace(
             valores.mete_en(mut m, ref v, i.m, a[1].copy());
             Ok(valores.unidad())
         },
+        Met.CambiaDeSitio => {
+            let hay = largo(ref m, ref v);
+            for x in a {
+                let i = valores.entero(ref x);
+                if i.menos or i.m >= hay {
+                    let mensaje = f"índice {enteros.escribe(ref i)} fuera de la lista de {hay} elementos";
+                    return Err(Mal { codigo: "R0004", tipo: "indice_fuera", mensaje });
+                }
+            }
+            valores.cambia_de_sitio(mut m, ref v, a[0].m, a[1].m);
+            Ok(valores.unidad())
+        },
         Met.Acorta => {
             valores.deja(mut m, ref v, a[0].m);
             Ok(valores.unidad())
