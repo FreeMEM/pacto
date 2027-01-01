@@ -190,7 +190,7 @@ fn resume(
     let nivel = modulos.nivel(ref p);
     let c = comprobador.comprueba(p);
     for l in resumen.de(ref c, ref i, ref suyos, ref nivel) { out.print(l); }
-    if c.errores.is_empty() { 0 } else { 1 }
+    if tipador.tipa(c).c.errores.is_empty() { 0 } else { 1 }
 }
 
 /// Lee las opciones de `build`. `Err`: lo que está mal.
@@ -257,25 +257,22 @@ fn escribe(
     let fuentes = i.fuentes.copy();
     let raiz = modulos.raiz_de(ref ruta, ref p.modulos[0].nombre);
     let raiz = modulos.desde(ref q.en, ref raiz);
-    let c = comprobador.comprueba(p);
-    for e in c.errores { i.errores.push(informe.de_dicho(ref c, ref e)); }
-    for e in c.avisos { i.avisos.push(informe.de_dicho(ref c, ref e)); }
+    let mut t = tipador.tipa(comprobador.comprueba(p));
+    for e in t.c.errores { i.errores.push(informe.de_dicho(ref t.c, ref e)); }
+    for e in t.c.avisos { i.avisos.push(informe.de_dicho(ref t.c, ref e)); }
     dice_en(ref out, ref i);
     if not i.errores.is_empty() { return Err(1); }
     i.avisos = [];
-    let mut t = tipador.tipa(c);
     let mut enlace = biblioteca.nada();
-    if t.c.errores.is_empty() {
-        let usadas = biblioteca.usadas(ref t.c);
-        if q.destino == Destino.Wasm and not usadas.is_empty() {
-            let que = f"'{usadas[0].lib}' es una biblioteca de C y no hay cómo enlazarla para wasm32-wasip1";
-            t.c.d = base.fuera();
-            base.mal(mut t.c, "E1306", que, usadas[0].ficha);
-        } else if not q.solo_llvm {
-            // Escribir para LLVM no enlaza nada: no hace falta tener las bibliotecas.
-            let suyo = if arranque.es_ppc(q.destino) { arranque.nombre(q.destino) } else { "" };
-            enlace = biblioteca.prepara(mut t.c, ref raiz, ref suyo, ref lanza);
-        }
+    let usadas = biblioteca.usadas(ref t.c);
+    if q.destino == Destino.Wasm and not usadas.is_empty() {
+        let que = f"'{usadas[0].lib}' es una biblioteca de C y no hay cómo enlazarla para wasm32-wasip1";
+        t.c.d = base.fuera();
+        base.mal(mut t.c, "E1306", que, usadas[0].ficha);
+    } else if not q.solo_llvm {
+        // Escribir para LLVM no enlaza nada: no hace falta tener las bibliotecas.
+        let suyo = if arranque.es_ppc(q.destino) { arranque.nombre(q.destino) } else { "" };
+        enlace = biblioteca.prepara(mut t.c, ref raiz, ref suyo, ref lanza);
     }
     for e in t.c.errores { i.errores.push(informe.de_dicho(ref t.c, ref e)); }
     if not i.errores.is_empty() {

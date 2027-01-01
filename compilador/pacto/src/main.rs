@@ -7,6 +7,7 @@ mod fmt;
 mod propio;
 mod salida;
 
+use pacto_comprobar::tipado::TPrograma;
 use pacto_sintaxis::modulos::{cargar, Fichero};
 use pacto_sintaxis::{ast::Programa, Diag};
 use pacto_ejecutar::Interprete;
@@ -38,19 +39,29 @@ pub struct Frente {
     /// Todos los ficheros del programa, el de entrada primero.
     pub ficheros: Vec<Fichero>,
     pub prog: Option<Programa>,
+    /// El programa con el tipo de cada expresión, si no hay errores.
+    pub tipado: Option<TPrograma>,
     pub errores: Vec<Diag>,
     pub avisos: Vec<Diag>,
 }
 
-/// Analiza y comprueba el programa que empieza en `path`, con los módulos que use.
+/// Analiza y comprueba el programa que empieza en `path`, con los módulos que use. Un tipo que no se puede saber (E0901) solo se
+/// ve al darlos todos, y se dice como los demás errores.
 pub fn frente(path: &str, fuente: String) -> Frente {
     let leer = |r: &str| std::fs::read_to_string(r).map_err(|e| e.to_string());
     let c = cargar(path, fuente.clone(), &leer);
     match c.prog {
-        None => Frente { fuente, ficheros: c.ficheros, prog: None, errores: c.errores, avisos: vec![] },
+        None => Frente { fuente, ficheros: c.ficheros, prog: None, tipado: None, errores: c.errores, avisos: vec![] },
         Some(p) => {
-            let (errores, avisos) = pacto_comprobar::comprobar(&p, "");
-            Frente { fuente, ficheros: c.ficheros, prog: Some(p), errores, avisos }
+            let (mut errores, avisos) = pacto_comprobar::comprobar(&p, "");
+            let mut tipado = None;
+            if errores.is_empty() {
+                match pacto_comprobar::tipado::tipar(&p) {
+                    Ok(t) => tipado = Some(t),
+                    Err(e) => errores = e,
+                }
+            }
+            Frente { fuente, ficheros: c.ficheros, prog: Some(p), tipado, errores, avisos }
         }
     }
 }
@@ -181,9 +192,9 @@ fn resumen(f: &Frente) -> u8 {
 const LIMITE_TRAZA: f64 = 10.0;
 
 /// Ejecuta `main` con la salida y la entrada dadas: eventos, código y diagnóstico de fallo si lo hubo.
-fn ejecutar(prog: &Programa, como: &Lanzamiento, opciones: &[String], limite: Option<f64>, aparte: bool, salida: Box<dyn Write + '_>,
+fn ejecutar(prog: &Programa, tipos: &TPrograma, como: &Lanzamiento, opciones: &[String], limite: Option<f64>, aparte: bool, salida: Box<dyn Write + '_>,
             entrada: Box<dyn BufRead + '_>) -> (Vec<Value>, pacto_ejecutar::Final) {
-    let mut it = Interprete::nuevo(prog, Path::new(&como.raiz), salida, entrada, limite);
+    let mut it = Interprete::nuevo(prog, Some(tipos), Path::new(&como.raiz), salida, entrada, limite);
     it.errores_aparte = aparte;
     it.red.permisos = como.puertas.clone();
     let r = it.ejecutar_main(&como.negar, opciones);
@@ -207,7 +218,7 @@ fn traza(path: &str, f: &Frente, como: &Lanzamiento, entrada: String, limite: f6
     } else if !correr {
         Value::Null
     } else {
-        let (ev, r) = ejecutar(prog, como, &[], Some(limite), false, Box::new(&mut out), Box::new(std::io::Cursor::new(entrada.into_bytes())));
+        let (ev, r) = ejecutar(prog, f.tipado.as_ref().expect("sin errores hay tipos"), como, &[], Some(limite), false, Box::new(&mut out), Box::new(std::io::Cursor::new(entrada.into_bytes())));
         eventos = ev;
         match r {
             Ok((c, err)) => {
@@ -227,7 +238,7 @@ fn traza(path: &str, f: &Frente, como: &Lanzamiento, entrada: String, limite: f6
 }
 
 /// Cuántas comprobaciones quita `pacto build` y cuáles quedan (función, tipo y posición), en el orden del programa.
-fn comprobaciones(tipado: &pacto_comprobar::tipado::TPrograma) -> Value {
+fn comprobaciones(tipado: &TPrograma) -> Value {
     let mut mir = pacto_mir::bajar(tipado);
     let inf = pacto_mir::demostrar(&mut mir);
     let quedan: Vec<Value> = inf
@@ -392,11 +403,10 @@ fn principal() -> ExitCode {
         }
         if cmd == "modelo"
             && argv.iter().any(|a| a == "--comprobaciones")
-            && f.errores.is_empty()
-            && let Ok(tipado) = pacto_comprobar::tipado::tipar(prog)
+            && let Some(tipado) = &f.tipado
             && let Some(o) = m.as_object_mut()
         {
-            o.insert("comprobaciones".into(), comprobaciones(&tipado));
+            o.insert("comprobaciones".into(), comprobaciones(tipado));
         }
         if cmd == "explica" {
             println!("{}", pacto_comprobar::modelo::explicar(&m));
@@ -430,7 +440,7 @@ fn principal() -> ExitCode {
         return ExitCode::from(construir::compilar_y_ejecutar(|bin| construir::compilar(&f, path, bin, Destino::nativo(), false), &como));
     }
     let stdin = std::io::stdin();
-    let (_, r) = ejecutar(prog, &como, opciones, limite, true, Box::new(std::io::stdout()), Box::new(stdin.lock()));
+    let (_, r) = ejecutar(prog, f.tipado.as_ref().expect("sin errores hay tipos"), &como, opciones, limite, true, Box::new(std::io::stdout()), Box::new(stdin.lock()));
     match r {
         Err(d) => {
             if como_json {

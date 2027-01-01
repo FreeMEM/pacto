@@ -266,15 +266,9 @@ fn con_entrada(mut cmd: Command, texto: String) -> std::io::Result<std::process:
 pub fn compilar(f: &Frente, path: &str, salida_a: &Path, destino: Destino, emitir: bool) -> Result<(), u8> {
     let prog = f.prog.as_ref().expect("sin errores hay programa");
     let informe = |e: &[pacto_sintaxis::Diag]| salida::informe(&f.ficheros, e, &[], false, None);
-    let tipado = match pacto_comprobar::tipado::tipar(prog) {
-        Ok(t) => t,
-        Err(errores) => {
-            informe(&errores);
-            return Err(1);
-        }
-    };
+    let tipado = f.tipado.as_ref().expect("sin errores hay tipos");
     if destino == Destino::Wasm32
-        && let Some((lib, pos)) = bib::usadas(&tipado).first()
+        && let Some((lib, pos)) = bib::usadas(tipado).first()
     {
         informe(&[pacto_sintaxis::Diag::nuevo("E1306", "biblioteca_no_disponible",
             format!("'{}' es una biblioteca de C y no hay cómo enlazarla para {}", lib, destino.de_cargo()), *pos)]);
@@ -284,12 +278,12 @@ pub fn compilar(f: &Frente, path: &str, salida_a: &Path, destino: Destino, emiti
     let enlace = if emitir {
         bib::Enlace::default()
     } else {
-        bib::preparar(&tipado, &pacto_sintaxis::modulos::raiz_de(path, &prog.nombre), destino.es_ppc().then(|| destino.nombre())).map_err(|e| {
+        bib::preparar(tipado, &pacto_sintaxis::modulos::raiz_de(path, &prog.nombre), destino.es_ppc().then(|| destino.nombre())).map_err(|e| {
             informe(&e);
             1
         })?
     };
-    let mut mir = pacto_mir::bajar(&tipado);
+    let mut mir = pacto_mir::bajar(tipado);
     // Las comprobaciones que nunca fallan, fuera (el intérprete las sigue haciendo todas).
     pacto_mir::demostrar(&mut mir);
     let otros: Vec<(String, String)> = f.ficheros[1..].iter().map(|x| (x.ruta.clone(), x.fuente.clone())).collect();

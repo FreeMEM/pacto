@@ -13,6 +13,7 @@ use propio.lexico.{Arreglo}
 use propio.modulos
 use propio.modulos.{Mal}
 use propio.nombres
+use propio.tipador
 
 /// Algo que está mal, con su sitio. `funcion` es "" si está fuera de todas; `fichero`, el número del suyo.
 pub type Nota {
@@ -69,9 +70,10 @@ pub fn de_programa(ruta: ref Text, en: ref Text, disco: ref Key[FsRead]) -> Opti
         for e in p.errores { i.errores.push(de_mal(ref e)); }
         return Some(i);
     }
-    let c = comprobador.comprueba(p);
-    for e in c.errores { i.errores.push(de_dicho(ref c, ref e)); }
-    for e in c.avisos { i.avisos.push(de_dicho(ref c, ref e)); }
+    // Un tipo que no se puede saber solo se ve al darlos todos.
+    let t = tipador.tipa(comprobador.comprueba(p));
+    for e in t.c.errores { i.errores.push(de_dicho(ref t.c, ref e)); }
+    for e in t.c.avisos { i.avisos.push(de_dicho(ref t.c, ref e)); }
     Some(i)
 }
 

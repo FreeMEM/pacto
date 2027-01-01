@@ -143,13 +143,13 @@ pub fn traza(
     let nivel = modulos.nivel(ref p);
     let con_doc = p.con_doc.copy();
     let docs = p.docs.copy();
-    let mut c = comprobador.comprueba(p);
-    for e in c.errores { i.errores.push(informe.de_dicho(ref c, ref e)); }
-    for e in c.avisos { i.avisos.push(informe.de_dicho(ref c, ref e)); }
+    let mut t = tipador.tipa(comprobador.comprueba(p));
+    for e in t.c.errores { i.errores.push(informe.de_dicho(ref t.c, ref e)); }
+    for e in t.c.avisos { i.avisos.push(informe.de_dicho(ref t.c, ref e)); }
     let bien = i.errores.is_empty();
     if bien and q.ejecuta {
-        for n in 0..c.l.arbol.nodos.len() {
-            if base.forma(ref c, n) == Forma.Externo {
+        for n in 0..t.c.l.arbol.nodos.len() {
+            if base.forma(ref t.c, n) == Forma.Externo {
                 out.print_error(
                     f"{q.programa} usa código de fuera y la traza no lo sabe seguir: usa 'pacto run', o 'pacto traza --sin-ejecutar'",
                 );
@@ -157,7 +157,7 @@ pub fn traza(
             }
         }
     }
-    let m = modelo.de(mut c, ref i, ref suyos, nivel.copy(), ref con_doc, ref docs);
+    let m = modelo.de(mut t.c, ref i, ref suyos, nivel.copy(), ref con_doc, ref docs);
     let sin_ellas: Option[Comprobaciones] = None;
     modelo.pon(ref m, ref sin_ellas, "modelo", mut j);
     json.abre(mut j, "eventos", "[");
@@ -170,8 +170,8 @@ pub fn traza(
         out.print(j.da);
         return 0;
     }
-    let main = nombres.numero(mut c.t.nombres, ref "main");
-    if not base.es_forma(ref c, main, Forma.Funcion) {
+    let main = nombres.numero(mut t.c.t.nombres, ref "main");
+    if not base.es_forma(ref t.c, main, Forma.Funcion) {
         json.cierra(mut j, "]");
         json.texto(mut j, "salida", ref "");
         json.numero(mut j, "codigo", 3);
@@ -197,7 +197,7 @@ pub fn traza(
         limite: limite,
         mundo: llaves.mundo(lineas, if carpeta == "" { "." } else { carpeta }, puertas),
     };
-    let traducido = traduce.traduce(tipador.tipa(c), nivel != "0");
+    let traducido = traduce.traduce(t, nivel != "0");
     let suyo_leer = leer.restrict(suya);
     let suyo_escribir = escribir.restrict(suya);
     let Ejecutado {
