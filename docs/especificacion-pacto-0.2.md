@@ -614,7 +614,17 @@ tienda.pacto:27: precios += otros;
 | `let mut m: List[T] = []; for x in l { m.push(v); }` | `let m: List[T] = [v for x in l];`, y con un rango, `[v; n]` o `l[0..n]` |
 | `for x in otra { l.push(x); }` | `l += otra;` |
 
-El compilador prueba cada cambio: solo se queda si el programa sigue sin errores y sin más avisos que antes. No toca un programa con errores ni un bucle con un comentario dentro. El programa hace lo mismo, con una salvedad: un `sum` se desborda en 64 bits, así que puede no pararse a medias donde antes se paraba, y mira si cabe al acabar. Si el fichero estaba con su formato, sigue con él; si no, solo cambia el bucle.
+Antes arregla los avisos que se arreglan solos:
+
+| Aviso | Qué hace |
+|---|---|
+| Copia que no hace falta (W0205) | `guarda(t.copy())` pasa a `guarda(t)`, y `let n = c.nombre.copy();`, a `let n = ref c.nombre;` |
+| `mut` que no hace falta (W0203) | Lo quita, o pone `ref`. El de un parámetro se queda: habría que cambiar también a quien llama |
+| Efecto que no se usa (W0201) | Lo borra de `effects` |
+
+Uno lleva a otro: sin sus copias, una función puede no necesitar ya `alloc`, y entonces tampoco quien la llama. Sigue hasta que no queda ninguno.
+
+El compilador prueba cada cambio: solo se queda si el programa sigue sin errores y sin más avisos que antes. No toca un programa con errores ni un trozo con un comentario dentro. El programa hace lo mismo, con una salvedad: un `sum` se desborda en 64 bits, así que puede no pararse a medias donde antes se paraba, y mira si cabe al acabar. Si el fichero estaba con su formato, sigue con él; si no, solo cambia el bucle.
 
 ## Pacto para personas
 
@@ -633,7 +643,7 @@ Pacto lo escribe sobre todo un agente, pero lo revisa y lo dirige una persona. P
   Si falla: `no se cumple 'requires' de 'bump' al llamarla: hay que sumar al menos 1`.
 - **Palabras en vez de símbolos.** `and`, `or` y `not` sustituyen a `&&`, `||` y `!`. Se leen mejor, funcionan mejor con lectores de pantalla y los modelos las conocen de Python. Si alguien escribe `&&`, el error E0004 le dice cómo se escribe en Pacto.
 - **Lo que no hace falta se dice.** Una variable que nadie lee da el aviso W0202, aunque se le den valores, se cambie algo de lo que lleva o se le metan cosas (`p.x = 2;`, `n += 1;`, `l.push(3);`); también la de un `for`, la de un patrón y la de un campo al abrir un registro: ahí va `_`. Un `mut` por el que no se cambia nada da W0203, en un `let` y en un parámetro: quien lee la firma cree que le van a cambiar lo suyo. De un nombre que empieza por `_` no se avisa. Un parámetro sin usar tampoco avisa: la firma puede venir dada. Un caso de un `match` al que no se llega nunca da W0204. Solo se mira en las funciones sin errores.
-- **Una copia que no hace falta también se dice** (W0205). Una copia sobra si sin ella la función sigue sin errores, y así se sabe: se quita y se comprueba otra vez. En `guarda(t.copy())`, si `t` ya no se usa más, basta con entregarlo: `guarda(t)`. En `let n = c.nombre.copy();`, si `n` solo se lee, basta con verlo donde está: `let n = ref c.nombre;`. Si sobra una de dos, se dice cuál. Quitarla no cambia lo que hace el programa.
+- **Una copia que no hace falta también se dice** (W0205). Una copia sobra si sin ella la función sigue sin errores, y así se sabe: se quita y se comprueba otra vez. En `guarda(t.copy())`, si `t` ya no se usa más, basta con entregarlo: `guarda(t)`. En `let n = c.nombre.copy();`, si `n` solo se lee, basta con verlo donde está: `let n = ref c.nombre;`. Si sobra una de dos, se dice cuál. Quitarla no cambia lo que hace el programa, y `pacto mejora` lo hace sola.
 - **Lo público se explica.** Un comentario `///` encima de una función es su documentación. Una función `pub` sin ella genera el aviso W0301.
 
 ### Herramientas (ya en el prototipo)

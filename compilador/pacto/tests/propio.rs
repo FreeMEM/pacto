@@ -435,7 +435,7 @@ fn pacto_fmt() {
     assert_eq!(fmt(&["target"]).0, "target/d.pacto\n");
 }
 
-/// `pacto mejora`: cambia los bucles a mano, y solo eso; el programa hace lo mismo, y la segunda vez no hay nada que cambiar.
+/// `pacto mejora`: cambia los bucles a mano y arregla los avisos que se arreglan solos, y nada más; el programa hace lo mismo, y la segunda vez no hay nada que cambiar.
 #[test]
 fn pacto_mejora() {
     let (d, bin) = compila("orden");
@@ -468,6 +468,10 @@ fn pacto_mejora() {
     assert_eq!(pacto(&["mejora", "dentro"]),
                de("dentro/a.pacto:2: any(x>3 for x in l)\n", "dentro/mal.pacto tiene errores: míralos con pacto check dentro/mal.pacto\n", 1));
     assert_eq!((lee("dentro/a.pacto"), lee("dentro/target/b.pacto"), lee("dentro/mal.pacto")), (feo("any(x>3 for x in l)"), bucle, roto));
+    // La barra que pone la terminal al completar el nombre: los módulos se encuentran igual.
+    pon("dentro/suya.pacto", "module dentro.suya level 1\n\npub fn tres() -> U64 { 3 }\n");
+    pon("dentro/mal.pacto", "module dentro.mal level 1\n\nuse dentro.suya\n\nfn main() { let _n = suya.tres(); }\n");
+    assert_eq!(pacto(&["mejora", "dentro/"]), de("", "nada que mejorar\n", 0));
     // Lo que se pide mal.
     assert_eq!(pacto(&["mejora"]), de("", "Uso: pacto mejora [--ver] RUTA ...\n", 2));
     assert_eq!(pacto(&["mejora", "--no"]).2, Some(2));

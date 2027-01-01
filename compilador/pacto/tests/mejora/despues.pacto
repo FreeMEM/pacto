@@ -178,7 +178,43 @@ fn no_son(l: ref List[Peso]) -> U64 {
     m1 + m2 + m3 * 10 + m4 + m5 + m6 + m7 + m8
 }
 
+/// Los avisos que se arreglan solos: la copia, el `mut` y el efecto de más. Uno lleva a otro: sin copias, sobra `alloc`.
+fn da(t: Text) -> Text { t }
+
+fn saluda(k: ref Key[Console], t: Text) -> Text effects { console.print, alloc } {
+    k.print(f"hola {t}");
+    t
+}
+
+fn mide(c: ref Caja, l: mut List[U64]) -> U64 effects { alloc } {
+    let uno = ref c.son;
+    let otro = ref (c.son);
+    // Con un comentario por medio no se toca.
+    let este = c.son // los suyos
+        .copy();
+    let n = uno.len() + otro.len() + este.len();
+    for x in l { if x > n { return x; } }
+    for i, x in l { if x > n + i { return x; } }
+    if let Some(v) = Some(n) { return v; }
+    let primero = ref l[0];
+    let o = Some(n);
+    match o { Some(x) => x, None => primero }
+}
+
+/// La primera copia hace falta; la segunda, no. Y quien la llama tendría que cambiar con `t`, así que su `mut` se queda.
+fn dobles(t: Text, n: mut U64) -> List[Text] effects { alloc } { [t.copy(), t, n.to_text()] }
+
+/// Un bucle que, sin la copia, también se escribe en una línea.
+fn buscan(l: ref List[Text], t: Text) -> Bool {
+    let u = t;
+    any(x == u for x in l)
+}
+
 fn main(k: Key[Console]) effects { console.print, alloc } {
+    let mut dos: List[U64] = [1, 9];
+    let mut tres: U64 = 3;
+    k.print(f"{da("da")} {saluda(ref k, "ana")} {mide(ref Caja { peso: 1, son: ["a"] }, mut dos)}");
+    k.print(f"{dobles("dos", mut tres)} {buscan(ref ["a"], "a")}");
     let l: List[U64] = [1, 2, 3, 4, 5];
     let c = [Caja { peso: 3, son: ["a"] }, Caja { peso: 4, son: ["b", "c"] }];
     k.print(
