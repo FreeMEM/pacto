@@ -26,6 +26,7 @@ impl Drop for Carpeta {
 fn trampa(fuente: &str, raiz: &std::path::Path) -> Option<String> {
     let prog = pacto_sintaxis::analizar(fuente).expect("el programa de la prueba se analiza");
     let mut it = Interprete::nuevo(&prog, raiz, Box::new(std::io::sink()), Box::new(std::io::empty()), None);
+    it.sin_tipos = true;
     it.ejecutar_main(&[], &[]).err().map(|d| d.codigo.to_string())
 }
 

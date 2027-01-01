@@ -28,8 +28,8 @@ pub const U64: IntT = IntT { con_signo: false, bits: 64 };
 
 impl IntT {
     pub fn de_nombre(n: &str) -> Option<IntT> {
-        let (s, b) = n.split_at(1);
-        let con_signo = match s {
+        let b = n.get(1..)?;
+        let con_signo = match &n[..1] {
             "I" => true,
             "U" => false,
             _ => return None,
@@ -549,25 +549,87 @@ impl TFuncion {
     }
 }
 
-/// Lo que el intérprete necesita saber de una copia de una función genérica (F8), por posición.
+/// Algo de cada posición. El intérprete lo mira en cada expresión, y con las cuentas de siempre se le iba en ello una quinta
+/// parte del tiempo.
+pub type PorPos<T> = HashMap<Pos, T, std::hash::BuildHasherDefault<MezclaPos>>;
+
+/// Mezcla la línea, la columna y el fichero de una posición. Para lo que ha escrito alguien vale: no tiene que resistir a quien
+/// busque que coincidan.
+#[derive(Default)]
+pub struct MezclaPos(u64);
+
+impl std::hash::Hasher for MezclaPos {
+    fn write(&mut self, b: &[u8]) {
+        for x in b {
+            self.write_u32(*x as u32);
+        }
+    }
+    fn write_u16(&mut self, n: u16) {
+        self.write_u32(n as u32);
+    }
+    fn write_u32(&mut self, n: u32) {
+        self.0 = (self.0.rotate_left(5) ^ n as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    }
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+/// Lo que el intérprete, que no lleva tipos, necesita saber de una función o de una copia de una genérica, por posición:
+/// así hace las mismas cuentas y las mismas comprobaciones que lo compilado.
 #[derive(Default)]
 pub struct Copia {
-    pub generica: bool,
-    /// Con qué entero se hace cada cuenta.
-    pub cuentas: std::collections::HashMap<Pos, IntT>,
+    /// Con qué entero se hace cada cuenta y cada cambio de signo.
+    pub cuentas: PorPos<IntT>,
     /// Los literales que son decimales, y si son `F32`.
-    pub decimales: std::collections::HashMap<Pos, bool>,
+    pub decimales: PorPos<bool>,
     /// Cuántos elementos pone cada `Array.fill`.
-    pub rellenos: std::collections::HashMap<Pos, u64>,
+    pub rellenos: PorPos<u64>,
     /// A qué copia llama cada llamada.
-    pub llamadas: std::collections::HashMap<Pos, String>,
+    pub llamadas: PorPos<String>,
+    /// A qué se lleva lo que da cada expresión, en orden: a otro entero o a un tipo con condición.
+    pub cambios: PorPos<std::rc::Rc<[Cambio]>>,
+}
+
+/// El nombre de un tipo en el que tiene que caber un valor, y dónde se dice si no cabe.
+pub struct Cambio {
+    pub a: String,
+    pub pos: Pos,
 }
 
 /// Las copias de cada función por su nombre (`suma[U8]`), y en `""` lo de las condiciones de los refinados.
-pub fn copias(p: &TPrograma) -> std::collections::HashMap<String, std::rc::Rc<Copia>> {
+pub fn copias(p: &TPrograma) -> HashMap<String, std::rc::Rc<Copia>> {
     fn mira(p: &TPrograma, e: &TExpr, c: &mut Copia) {
         match &e.k {
-            TK::Arit(..) => if let TN::Int(t) = p.base(&e.ty) {
+            TK::Conv(_) => {
+                let (mut x, mut van) = (e, vec![]);
+                while let TK::Conv(y) = &x.k {
+                    // A un entero más ancho siempre se puede.
+                    let ancho = matches!((&x.ty, p.base(&y.ty)), (TN::Int(a), TN::Int(b)) if IntT::comun(*a, b) == *a);
+                    if !ancho {
+                        van.push(Cambio { a: x.ty.nombre(), pos: x.pos });
+                    }
+                    x = y;
+                }
+                mira(p, x, c);
+                if van.is_empty() {
+                    return;
+                }
+                van.reverse();
+                // Un literal que no cabe ya ha apuntado lo suyo.
+                let antes = c.cambios.remove(&x.pos);
+                let antes = antes.iter().flat_map(|l| l.iter()).map(|y| Cambio { a: y.a.clone(), pos: y.pos });
+                let todos = antes.chain(van).collect();
+                c.cambios.insert(x.pos, todos);
+                return;
+            }
+            TK::Int(n) => if let TN::Int(t) = p.base(&e.ty) {
+                let (menor, mayor) = t.rango();
+                if *n < menor || *n > mayor {
+                    c.cambios.insert(e.pos, [Cambio { a: t.nombre(), pos: e.pos }].into());
+                }
+            },
+            TK::Arit(..) | TK::Neg(_) => if let TN::Int(t) = p.base(&e.ty) {
                 c.cuentas.insert(e.pos, t);
             },
             TK::Float(_) => {
@@ -581,11 +643,14 @@ pub fn copias(p: &TPrograma) -> std::collections::HashMap<String, std::rc::Rc<Co
             },
             _ => {}
         }
-        e.hijos(&mut |h| mira(p, h, c));
+        // `-128` cabe en un `I8` aunque 128 no: se mira el número con su signo.
+        if !matches!(&e.k, TK::Neg(x) if matches!(x.k, TK::Int(_))) {
+            e.hijos(&mut |h| mira(p, h, c));
+        }
     }
-    let mut m = std::collections::HashMap::new();
+    let mut m = HashMap::new();
     for f in &p.funciones {
-        let mut c = Copia { generica: f.nombre.contains('['), ..Copia::default() };
+        let mut c = Copia::default();
         f.cada_expr(&mut |e| mira(p, e, &mut c));
         m.insert(f.nombre.clone(), std::rc::Rc::new(c));
     }
@@ -594,43 +659,6 @@ pub fn copias(p: &TPrograma) -> std::collections::HashMap<String, std::rc::Rc<Co
         mira(p, &r.pred, &mut c);
     }
     m.insert(String::new(), std::rc::Rc::new(c));
-    m
-}
-
-/// Los literales con decimales que son `F32`, para que el intérprete los redondee.
-pub fn literales_f32(p: &TPrograma) -> std::collections::HashSet<Pos> {
-    fn mira(p: &TPrograma, e: &TExpr, m: &mut std::collections::HashSet<Pos>) {
-        if matches!(e.k, TK::Float(_)) && p.base(&e.ty) == TN::Float(32) {
-            m.insert(e.pos);
-        }
-        e.hijos(&mut |h| mira(p, h, m));
-    }
-    let mut m = std::collections::HashSet::new();
-    for f in &p.funciones {
-        f.cada_expr(&mut |e| mira(p, e, &mut m));
-    }
-    for r in &p.refinados {
-        mira(p, &r.pred, &mut m);
-    }
-    m
-}
-
-/// El tipo con el que se hace cada operación que lo necesita para dar su resultado (las que dan la vuelta y las
-/// de bits), por la posición de su operador. El intérprete, que no lleva tipos, lo consulta aquí.
-pub fn tipos_de_operaciones(p: &TPrograma) -> std::collections::HashMap<Pos, IntT> {
-    fn mira(p: &TPrograma, e: &TExpr, m: &mut std::collections::HashMap<Pos, IntT>) {
-        if let (TK::Arit(..), TN::Int(t)) = (&e.k, p.base(&e.ty)) {
-            m.insert(e.pos, t);
-        }
-        e.hijos(&mut |h| mira(p, h, m));
-    }
-    let mut m = std::collections::HashMap::new();
-    for f in &p.funciones {
-        f.cada_expr(&mut |e| mira(p, e, &mut m));
-    }
-    for r in &p.refinados {
-        mira(p, &r.pred, &mut m);
-    }
     m
 }
 

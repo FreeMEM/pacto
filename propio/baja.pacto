@@ -710,6 +710,9 @@ fn registro(b: mut Baja, n: U32) -> U32 effects { alloc } {
     guarda(mut b, k, paso(Hace.Registro, k, 0, 0), args)
 }
 
+/// Si lo que se le da a la función que se llama en `f` se mira ya dentro de ella. `f(Poco(12))` se mira antes de llamarla.
+fn se_mira_dentro(b: ref Baja, x: U32, f: U32) -> Bool { que(ref b, x) == Que.Convierte and b.m.t.nodos[x].ficha == f }
+
 fn llamada(b: mut Baja, n: U32) -> U32 effects { alloc } {
     let k = tipo(ref b, n);
     let f = b.m.t.nodos[n].ficha;
@@ -725,14 +728,14 @@ fn llamada(b: mut Baja, n: U32) -> U32 effects { alloc } {
             args.push(Arg { n: lugar(mut b, x), modo: modo });
             continue;
         }
-        let luego = not es_de_fuera and que(ref b, x) == Que.Convierte;
+        let luego = not es_de_fuera and se_mira_dentro(ref b, x, f);
         args.push(vale(toma(mut b, if luego { hijo(ref b, x, 0) } else { x })));
     }
     if es_de_fuera { return guarda(mut b, k, paso(Hace.LlamaFuera, 0, cual, f), args); }
     mira(mut b, paso(Hace.MiraHondo, 0, cual, f), []);
     for j in 0..cuantos(ref b, n) {
         let x = hijo(ref b, hijo(ref b, n, j), 0);
-        if args[j].modo != analizador.modo_propio() or que(ref b, x) != Que.Convierte { continue; }
+        if args[j].modo != analizador.modo_propio() or not se_mira_dentro(ref b, x, f) { continue; }
         let de = tipo(ref b, hijo(ref b, x, 0));
         let suya_es = b.m.t.nodos[x].ficha;
         args[j] = vale(convierte(mut b, args[j].n, de, tipo(ref b, x), suya_es, cual));

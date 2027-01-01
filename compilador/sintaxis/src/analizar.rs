@@ -15,7 +15,7 @@ pub fn analizar(fuente: &str) -> R<Programa> {
 /// Analiza un fichero de un programa de varios: sus posiciones llevan su número.
 pub fn analizar_fichero(fuente: &str, fichero: u16) -> R<Programa> {
     let (toks, docs) = tokenize_fichero(fuente, fichero)?;
-    Parser { t: toks, i: 0, docs, no_record: false, olds: 0, empezada: None, mutables: None, rellena: false }.programa()
+    Parser { t: toks, i: 0, docs, no_record: false, olds: 0, empezada: None, mutables: None }.programa()
 }
 
 struct Parser {
@@ -28,8 +28,6 @@ struct Parser {
     empezada: Option<Expr>,
     /// Dentro del patrón de un `let … else`, lo ligado con `mut`.
     mutables: Option<Vec<(String, Pos)>>,
-    /// Ver `Programa::rellena`.
-    rellena: bool,
 }
 
 /// De menos a más fuerte. Los de bits van por encima de las comparaciones: `a & b == c` es `(a & b) == c`.
@@ -156,7 +154,7 @@ impl Parser {
                 items.push(self.item()?);
             }
         }
-        Ok(Programa { nombre: path.join("."), nivel, usos, items, rellena: self.rellena, pos })
+        Ok(Programa { nombre: path.join("."), nivel, usos, items, pos })
     }
 
     /// Lo que sigue a `use`: `a.b.c` o `a.b.c.{x, Y}`, sin punto y coma.
@@ -785,7 +783,6 @@ impl Parser {
             } else if self.eat_p(".").is_some() {
                 let nombre = self.ident("un campo o un método")?.0;
                 if self.eat_p("(").is_some() {
-                    self.rellena |= e.es_array_fill(&nombre);
                     e = Expr { k: ExprK::Method { recv: Box::new(e), nombre, args: self.args()? }, pos };
                 } else {
                     e = Expr { k: ExprK::Field { base: Box::new(e), nombre }, pos };

@@ -577,6 +577,7 @@ fn decimales_por_su_valor(l: &str) -> String {
 #[test]
 fn la_bajada_da_los_mismos_pasos() {
     let mut sueltos: Vec<String> = include_str!("arbol/tipos.txt").lines().chain(include_str!("arbol/pasos.txt").lines()).chain(include_str!("arbol/demuestra.txt").lines())
+        .chain(include_str!("arbol/para.txt").lines())
         .map(|l| format!("module m\n{}\n", l.replace('⏎', "\n"))).collect();
     sueltos.extend(estropeados(&sueltos, cuantos_estropeados()));
     sueltos.extend(estropeados(&cortos(), cuantos_estropeados()));
@@ -804,14 +805,15 @@ fn cambiados(buenos: &[String], cuantos: usize) -> Vec<String> {
 }
 
 /// `traza` interpreta en Pacto (`propio/maquina.pacto`) lo mismo que `pacto_ejecutar`: los eventos, lo que se escribe, con qué
-/// acaba y qué lo paró, en todos los programas del repositorio, en `arbol/traza.txt` y en programas cambiados al azar.
+/// acaba y qué lo paró, en todos los programas del repositorio, en `arbol/traza.txt`, en
+/// `arbol/para.txt` y en programas cambiados al azar.
 #[test]
 fn la_traza_cuenta_lo_mismo() {
     let (d, bin) = compila("orden");
     let datos = d.join("datos");
     let mut todos = Vec::new();
     programas(&repo(), &mut todos);
-    let mut sueltos: Vec<String> = include_str!("arbol/traza.txt").lines().map(|l| format!("module m\n{}\n", l.replace('⏎', "\n"))).collect();
+    let mut sueltos: Vec<String> = include_str!("arbol/traza.txt").lines().chain(include_str!("arbol/para.txt").lines()).map(|l| format!("module m\n{}\n", l.replace('⏎', "\n"))).collect();
     // Los que escriben en disco se dejarían ficheros unos a otros, y los que miran la hora no dicen dos veces lo mismo.
     let cambiables: Vec<String> = cortos().into_iter().chain(sueltos.clone())
         .filter(|t| t.contains("fn main") && ["FsWrite", "Clock", "extern"].iter().all(|x| !t.contains(x))).collect();

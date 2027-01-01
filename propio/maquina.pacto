@@ -43,6 +43,8 @@ type Marco {
     vuelve: U64,
     /// Dónde se la llamó.
     ficha: U32,
+    /// Cuál de `faltan` dice qué hay que mirar de lo que recibe, más 1.
+    faltan: U32,
 }
 
 /// Un bucle: cuánto había en la pila al empezar y lo que recorre, que es de `x` a `fin` o la lista `lista` desde `k`.
@@ -450,7 +452,14 @@ fn encaja(q: mut Maquina, p: U32, v: ref Valor) -> Bool {
 // --- las funciones ---
 
 /// Entra en la función `cual` con los `hay` valores de arriba.
-fn entra(q: mut Maquina, cual: U32, hay: U64, ficha: U32, reloj: ref Key[Clock]) effects { alloc, clock.read } {
+fn entra(
+    q: mut Maquina,
+    cual: U32,
+    hay: U64,
+    ficha: U32,
+    faltan: U32,
+    reloj: ref Key[Clock],
+) effects { alloc, clock.read } {
     if not mira_hora(mut q, ficha, ref reloj) { return; }
     let como = q.p.codigo.funciones[cual].nombre;
     let suyo = nombre(ref q, como);
@@ -501,6 +510,7 @@ fn entra(q: mut Maquina, cual: U32, hay: U64, ficha: U32, reloj: ref Key[Clock])
         bucles: q.bucles.len(),
         vuelve: q.pc,
         ficha: ficha,
+        faltan: faltan,
     });
     for k in 0..hay { q.huecos.push(q.pila[desde + k].copy()); }
     for _k in hay..q.p.codigo.funciones[cual].huecos { q.huecos.push(valores.unidad()); }
@@ -557,26 +567,6 @@ fn contrato(q: mut Maquina, i: ref Instr) effects { alloc } {
 
 // --- los métodos ---
 
-/// Una lista con algo que no es un byte, en el argumento `a`: se dice antes de usar la llave. Las listas no llevan el tipo de lo que
-/// hay dentro.
-fn son_bytes(q: mut Maquina, a: U32, l: ref Valor) -> Bool effects { alloc } {
-    for k in 0..valores.cuantos(ref q.p.m, ref l) {
-        let v = valores.uno_de(ref q.p.m, ref l, k);
-        let n = valores.entero(ref v);
-        if enteros.cabe(ref n, 0) { continue; }
-        let suyo = base.hijo(ref q.p.t.c, a, 0);
-        let en = if base.forma(ref q.p.t.c, suyo) == Forma.Elementos and k < base.cuantos(ref q.p.t.c, suyo) {
-            base.hijo(ref q.p.t.c, suyo, k)
-        } else {
-            a
-        };
-        let f = base.ficha(ref q.p.t.c, en);
-        para(mut q, metodos.desborda(enteros.escribe(ref n), 0), f);
-        return false;
-    }
-    true
-}
-
 fn metodo(
     q: mut Maquina,
     i: ref Instr,
@@ -602,10 +592,6 @@ fn metodo(
             Err(e) => para(mut q, e.copy(), i.ficha),
         }
         return;
-    }
-    if cual == Met.GuardaBytes {
-        let segundo = q.p.codigo.citas[i.c].segundo;
-        if not son_bytes(mut q, segundo, ref a[1]) { return; }
     }
     if cual == Met.Espera {
         // No se espera más allá del plazo.
@@ -783,7 +769,7 @@ fn hace(
                 mete(mut q, valores.decimal(-v.x, v.uno == 1));
                 return;
             }
-            if v.clase != Clase.Entero and v.clase != Clase.Logico {
+            if v.clase != Clase.Entero {
                 let como = f"'-' sobre {dice(ref q, ref v)}";
                 para(mut q, no_van(como), i.ficha);
                 return;
@@ -791,10 +777,10 @@ fn hace(
             let n = valores.entero(ref v);
             match enteros.en(
                 enteros.negado(ref n),
-                enteros.cualquiera(),
+                i.a,
             ) {
                 Ok(x) => mete(mut q, valores.de_entero(ref x)),
-                Err(t) => para(mut q, metodos.desborda(t.copy(), enteros.cualquiera()), i.ficha),
+                Err(t) => para(mut q, metodos.desborda(t.copy(), i.a), i.ficha),
             }
         },
         Haz.AlReves => {
@@ -807,12 +793,6 @@ fn hace(
         Haz.Anade => anade(mut q, ref i),
         Haz.Compara => compara(mut q, ref i),
         Haz.Rango => cabe(mut q, ref i),
-        Haz.Redondea => {
-            let v = arriba(ref q);
-            if v.clase != Clase.Decimal { return; }
-            let _antes = saca(mut q);
-            mete(mut q, valores.decimal(v.x, i.a == 1));
-        },
         Haz.Cumple => {
             let si = saca(mut q);
             if valores.verdad(ref si) { return; }
@@ -865,7 +845,11 @@ fn hace(
             let d = llega(mut q, i.a, i.b);
             mete(mut q, d);
         },
-        Haz.Llama => entra(mut q, i.a, i.b, i.ficha, ref reloj),
+        Haz.Llama => entra(mut q, i.a, i.b, i.ficha, i.c, ref reloj),
+        Haz.SiFalta => {
+            let cual = q.marcos[q.marcos.len() - 1].faltan;
+            if cual == 0 or not q.p.codigo.faltan[cual - 1].contains(i.b) { q.pc = i.a; }
+        },
         Haz.Largo => {
             let v = mira(ref q, ref q.huecos[sitio(ref q, i.a)]);
             let k = sitio(ref q, i.b);
@@ -890,10 +874,7 @@ fn hace(
             let d = llega(mut q, i.a, i.b);
             let v = saca(mut q);
             if not vale(mut q, ref d) { return; }
-            // Lo que se guarda donde había un F32 es un F32.
-            let antes = mira(ref q, ref d);
-            let de_32 = v.clase == Clase.Decimal and antes.clase == Clase.Decimal and antes.uno == 1;
-            guarda(mut q, ref d, if de_32 { valores.decimal(v.x, true) } else { v });
+            guarda(mut q, ref d, v);
         },
         Haz.Cambia => {
             let v = mira(ref q, ref q.huecos[sitio(ref q, i.a)]);
@@ -918,18 +899,6 @@ fn hace(
             for _k in 0..i.a { l.push(valores.copia(mut q.p.m, ref v)); }
             let da = valores.de_lista(mut q.p.m, l);
             mete(mut q, da);
-        },
-        Haz.EnRed => {
-            let llave = q.pila[q.pila.len() - 1 - i.a].copy();
-            if llave.clase != Clase.Llave or q.p.m.llaves[llave.m].tipo != "Listen" { return; }
-            let v = arriba(ref q);
-            if v.clase == Clase.Lista {
-                let _bien = son_bytes(mut q, i.b, ref v);
-                return;
-            }
-            let n = valores.entero(ref v);
-            // 3 es U64.
-            if not enteros.cabe(ref n, 3) { para(mut q, metodos.desborda(enteros.escribe(ref n), 3), i.ficha); }
         },
         Haz.Metodo => metodo(mut q, ref i, ref leer, ref escribir, ref programas, ref reloj, ref red),
         Haz.EnTexto => {
@@ -964,7 +933,7 @@ fn pide(q: mut Maquina, negar: ref List[Text]) -> Result[U64, Fallo] effects { a
     let main = nombres.numero(mut q.p.t.c.t.nombres, ref "main");
     let recibe = base.hijo(ref q.p.t.c, base.declarada(ref q.p.t.c, main), 2);
     let hay = base.cuantos(ref q.p.t.c, recibe);
-    if q.p.por_copias and not q.p.t.c.errores.is_empty() {
+    if not q.p.t.c.errores.is_empty() {
         let e = ref q.p.t.c.errores[0];
         return Err(Fallo {
             codigo: e.codigo.copy(),
@@ -1038,7 +1007,7 @@ pub fn ejecuta(
         Ok(hay) => {
             let main = nombres.numero(mut q.p.t.c.t.nombres, ref "main");
             let ficha = base.ficha(ref q.p.t.c, base.declarada(ref q.p.t.c, main));
-            entra(mut q, 0, hay, ficha, ref reloj);
+            entra(mut q, 0, hay, ficha, 0, ref reloj);
             while not q.parado and not q.marcos.is_empty() {
                 let i = q.p.codigo.instr[q.pc].copy();
                 q.pc += 1;
