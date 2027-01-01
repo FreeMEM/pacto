@@ -71,3 +71,123 @@ fn hay_uno(a: List[U8], b: List[Text]) -> Bool
 
 /// A esta no la llama nadie.
 fn suelta(n: U64) -> U64 { n / 2 }
+
+// Cada una cumple lo que hace y lo que haría con uno de los cambios: ese, y solo ese, no lo nota nadie. Así se ve que el cambio es el
+// que dice.
+
+fn alguno(l: ref List[U8], n: U8) -> Bool
+    ensures result == any(x > n for x in l) or result == all(x > n for x in l)
+{
+    any(x > n for x in l)
+}
+
+fn todos(l: ref List[U8], n: U8) -> Bool
+    ensures result == all(any(x > y for y in 2..n) for x in l if x != 0)
+        or result == any(any(x > y for y in 2..n) for x in l if x != 0)
+{
+    all(any(x > y for y in 2..n) for x in l if x != 0)
+}
+
+fn cuantos(l: ref List[U8], n: U8) -> U64
+    ensures result == count(x == n for x in l) or result == l.len()
+{
+    count(x == n for x in l)
+}
+
+fn primero(l: ref List[U8], n: U8) -> Option[U64]
+    ensures result == first(i for i, x in l if x == n) or result == max(i for i, x in l if x == n)
+{
+    first(i for i, x in l if x == n)
+}
+
+fn el_mayor(l: ref List[U8], n: U8) -> U8
+    ensures result == max(x for x in l).unwrap_or(n) or result == min(x for x in l).unwrap_or(n)
+{
+    max(x for x in l).unwrap_or(n)
+}
+
+fn entre(a: U8, b: U8) -> U8
+    ensures result == (if a < b { a } else { b }) or result == (if a < b { b } else { a })
+{
+    a.min(b)
+}
+
+fn no(a: Bool, b: Bool) -> U8
+    ensures result == (if a and not b { 7 } else { 3 }) or result == (if a and b { 7 } else { 3 })
+{
+    if a and not b { 7 } else { 3 }
+}
+
+fn menos(a: I8) -> I64
+    ensures result == a or result + a == 0
+{
+    let b: I64 = a;
+    -b
+}
+
+/// Los que van delante de un 3, o todos.
+fn delante(l: ref List[U8]) -> U64
+    ensures result == first(i for i, x in l if x == 3).unwrap_or(l.len()) or result == l.len()
+{
+    let mut n: U64 = 0;
+    for x in l {
+        if x == 3 {
+            n += 0;
+            break;
+        }
+        n += 1;
+    }
+    n
+}
+
+fn salta(l: ref List[U8]) -> U64
+    ensures result == count(x != 3 for x in l) or result == l.len()
+{
+    let mut n: U64 = 0;
+    for x in l {
+        if x == 3 {
+            n += 0;
+            continue;
+        }
+        n += 1;
+    }
+    n
+}
+
+fn mete(l: mut List[U8], n: U8) effects { alloc } { l.push(n); }
+
+/// Se puede quitar `mete` o lo que hace, pero no el `push` de aquí.
+fn junta(n: U8) -> List[U8] effects { alloc }
+    ensures result[-1] == 5 and (result.len() == 1 or result.len() == 2 and result[0] == n)
+{
+    let mut l: List[U8] = [];
+    mete(mut l, n);
+    l.push(5);
+    l
+}
+
+fn lista(l: ref List[U8]) -> List[U8] effects { alloc }
+    ensures result == l or result.is_empty()
+{
+    [x for x in l]
+}
+
+fn limpia(t: Text) -> Text effects { alloc }
+    ensures result == t.trim() or result == t
+{
+    t.trim().copy()
+}
+
+fn empieza(t: Text) -> Bool
+    ensures result == t.starts_with("a") or result == t.ends_with("a")
+{
+    t.starts_with("a")
+}
+
+fn dos_a_la_vez(a: Bool, b: Bool, c: Bool) -> U8
+    ensures result == (if a and b or c { 7 } else { 3 })
+        or result == (if a or c { 7 } else { 3 })
+        or result == (if a and b { 7 } else { 3 })
+{
+    if a and b or c { 7 } else { 3 }
+}
