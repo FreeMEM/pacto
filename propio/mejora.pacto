@@ -158,7 +158,7 @@ fn vuelta(f: ref Fuente, sentencia: U32) -> Option[Vuelta] effects { alloc } {
         let si = suelta(ref f, hijo(ref f, dentro, 0));
         if forma(ref f, si) != Forma.Si or hijo(ref f, si, 2) != 0 { break; }
         let c = hijo(ref f, si, 0);
-        if forma(ref f, c) == Forma.Encaja { return None; }
+        if forma(ref f, c) in [Forma.Encaja, Forma.Seguidas] { return None; }
         dentro = hijo(ref f, si, 1);
         v.mira.push(c);
         v.desde.push(ficha(ref f, si) + 1);
@@ -218,8 +218,8 @@ fn contraria(f: ref Fuente, c: U32, a: U64, b: U64) -> Option[Text] effects { al
 /// Si alguno cumple las condiciones, o, con `da` a `false`, si no las cumple ninguno.
 fn pregunta(f: ref Fuente, v: ref Vuelta, da: Bool) -> Text effects { alloc } {
     let de = cabecera(ref f, ref v);
-    if not da and v.mira.len() == 1 {
-        if let Some(c) = contraria(ref f, v.mira[0], v.desde[0], v.hasta[0]) { return f"all({c} {de})"; }
+    if not da and v.mira.len() == 1 and let Some(c) = contraria(ref f, v.mira[0], v.desde[0], v.hasta[0]) {
+        return f"all({c} {de})";
     }
     let c = condicion(ref f, ref v);
     if da { f"any({c} {de})" } else { f"not any({c} {de})" }
@@ -2058,12 +2058,10 @@ fn aplana(f: ref Fuente, bloque: U32, k: U64, d: ref Dos, funcion: U64) -> Optio
         cabezas.push(f"let {nombre} = {o_sale(ref f, d.mira, ref v)};");
         dicen.push(en_una_linea(ref cabezas[0]));
     }
-    if not usa_lo_suyo(ref f, ref otro) {
-        if let Some(no) = si_no(ref f, ref otro, m, funcion) {
-            let como = f"let {patron} = {v} else";
-            cabezas.push(f"{como} {no};");
-            dicen.push(f"{en_una_linea(ref como)} {en_breve(ref no)};");
-        }
+    if not usa_lo_suyo(ref f, ref otro) and let Some(no) = si_no(ref f, ref otro, m, funcion) {
+        let como = f"let {patron} = {v} else";
+        cabezas.push(f"{como} {no};");
+        dicen.push(f"{en_una_linea(ref como)} {en_breve(ref no)};");
     }
     if cabezas.is_empty() { return None; }
     let hasta = if con { f.l.fichas[uno.b].desde } else { f.l.fichas[uno.b].hasta };
@@ -2111,7 +2109,7 @@ fn colas(f: ref Fuente) -> List[U64] effects { alloc } {
     da
 }
 
-/// `if a { if b { … } }`, sin ningún `else`, es `if a and b { … }`, si cabe en una línea. También con `if let` en el de fuera.
+/// `if a { if b { … } }`, sin ningún `else`, es `if a and b { … }`, si cabe en una línea. También con `if let`.
 fn junta(f: ref Fuente, si: U32) -> Option[Cambio] effects { alloc } {
     let fuera = hijo(ref f, si, 1);
     if hijo(ref f, si, 2) != 0 or cuantos(ref f, fuera) != 1 { return None; }
@@ -2119,17 +2117,10 @@ fn junta(f: ref Fuente, si: U32) -> Option[Cambio] effects { alloc } {
     if forma(ref f, dentro) != Forma.Si or hijo(ref f, dentro, 2) != 0 { return None; }
     let a = hijo(ref f, si, 0);
     let b = hijo(ref f, dentro, 0);
-    if forma(ref f, b) == Forma.Encaja { return None; }
     let abre = ficha(ref f, fuera);
     let otra = ficha(ref f, hijo(ref f, dentro, 1));
     let suya = ficha(ref f, dentro);
-    let con_let = forma(ref f, a) == Forma.Encaja;
-    let una = if con_let {
-        copia(ref f, ficha(ref f, si) + 1, abre - 1)
-    } else {
-        para_and(ref f, a, ficha(ref f, si) + 1, abre - 1)
-    };
-    let cabeza = f"if {una} and {para_and(ref f, b, suya + 1, otra - 1)}";
+    let cabeza = f"if {para_and(ref f, a, ficha(ref f, si) + 1, abre - 1)} and {para_and(ref f, b, suya + 1, otra - 1)}";
     let en_una = en_una_linea(ref cabeza);
     let m = margen(ref f, ficha(ref f, si));
     if m + en_una.byte_len() + 2 > formato.ancho_de_linea() { return None; }
@@ -2432,7 +2423,7 @@ fn de_una_vez(f: ref Fuente, bloque: U32, k: U64) -> Option[Cambio] effects { al
     if forma(ref f, n) not in [Forma.Si, Forma.Segun] { return None; }
     let a = ficha(ref f, n);
     let fin = cierra_el_ultimo(ref f, n);
-    if k > 0 { if let Some(c) = ya_con_valor(ref f, hijo(ref f, bloque, k - 1), n, fin) { return Some(c); } }
+    if k > 0 and let Some(c) = ya_con_valor(ref f, hijo(ref f, bloque, k - 1), n, fin) { return Some(c); }
     let mut r = Reparto { sitio: 0, pone: [], van: [], faltan: 0 };
     if not reparte(ref f, n, ref "", mut r) or r.pone.len() < 2 { return None; }
     if se_tapa(ref f, a, fin, empieza_en(ref f, r.sitio), ultima(ref f, r.sitio)) { return None; }
@@ -3226,7 +3217,7 @@ fn de_fuente(
     let dice = [f"{ruta}:{h.linea}: {h.que}" for h in hechos];
     // Si estaba con su formato, sigue con él. Si no, no se toca lo demás.
     let con_forma = match formato.da_forma(ref fuente) { Ok(t) => t == fuente, Err(_) => false };
-    if con_forma { if let Ok(t) = formato.da_forma(ref nuevo) { return Ok(Mejorado { texto: t, dice }); } }
+    if con_forma and let Ok(t) = formato.da_forma(ref nuevo) { return Ok(Mejorado { texto: t, dice }); }
     Ok(Mejorado { texto: nuevo, dice })
 }
 

@@ -1,7 +1,7 @@
 //! El árbol con tipos de un programa, un nodo por línea, como lo escribe `propio/tipado.pacto`.
 
 use pacto_comprobar::tipado::*;
-use pacto_sintaxis::ast::{Lit, Modo};
+use pacto_sintaxis::ast::{Lit, Modo, Salto};
 use pacto_sintaxis::Pos;
 
 struct Vuelca {
@@ -122,7 +122,11 @@ impl Vuelca {
                     self.expr(prof + 1, x);
                 }
             }
-            TStmt::Sale(sigue) => self.en(prof, if *sigue { "continue" } else { "break" }),
+            TStmt::Sale(a) => self.en(prof, match a {
+                Salto::Rompe => "break",
+                Salto::Sigue => "continue",
+                Salto::SiNo => "si no",
+            }),
             TStmt::Expr(x) => {
                 self.en(prof, "suelta");
                 self.expr(prof + 1, x);

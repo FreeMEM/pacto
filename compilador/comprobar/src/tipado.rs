@@ -259,9 +259,9 @@ pub enum TK {
     Si(Box<TExpr>, TBloque, Option<TBloque>),
     /// `copia`: las variables de los patrones son copias, porque algún brazo cambia lo que se mira.
     /// `mueve`: el sujeto es un temporal y lo ligado se saca de él sin copiarlo. `toma`: el sujeto es de una variable propia, y
-    /// ese brazo se la queda.
+    /// ese brazo se la queda. `une`: lo que hace el primero es mirar el `let` que le sigue en el mismo `if`.
     /// Cada brazo: su patrón, lo que hace y su condición, si la lleva.
-    Segun { subj: Box<TExpr>, brazos: Vec<(TPatron, TExpr, Option<TExpr>)>, copia: bool, mueve: bool, toma: Vec<bool> },
+    Segun { subj: Box<TExpr>, brazos: Vec<(TPatron, TExpr, Option<TExpr>)>, copia: bool, mueve: bool, toma: Vec<bool>, une: bool },
     Mientras(Box<TExpr>, TBloque),
     /// El último: del mayor al menor.
     ParaRango(usize, Box<TExpr>, Box<TExpr>, TBloque, bool),
@@ -299,8 +299,7 @@ pub enum TStmt {
     Let(usize, TExpr),
     Asigna(TExpr, TExpr, Pos),
     Devuelve(Option<TExpr>, Pos),
-    /// `break`, o `continue` si es verdad.
-    Sale(bool),
+    Sale(Salto),
     Expr(TExpr),
 }
 
@@ -1629,9 +1628,9 @@ impl<'p> Tipador<'p> {
                 b.cola = b.cola.map(|h| caja(self.hoja_prestada(*h)));
                 TK::Bloque(b)
             }
-            TK::Segun { subj, brazos, copia, mueve, toma } if texto => {
+            TK::Segun { subj, brazos, copia, mueve, toma, une } if texto => {
                 let brazos = brazos.into_iter().map(|(p, h, c)| (p, self.hoja_prestada(h), c)).collect();
-                TK::Segun { subj, brazos, copia, mueve, toma }
+                TK::Segun { subj, brazos, copia, mueve, toma, une }
             }
             TK::Ref(l) => if texto { TK::VistaDe(l) } else { TK::Ref(l) },
             TK::Local(i, _) if texto || self.locales[i].clase != Clase::Propia => {
@@ -2020,9 +2019,10 @@ impl<'p> Tipador<'p> {
                     }
                     out[i] = Some((p, x, si));
                 }
+                let une = brazos.first().is_some_and(|b| b.seguido().is_some());
                 if self.descartados.contains(&pos) && distintos(out.iter().flatten().map(|(_, x, _)| &x.ty)) {
                     let out = out.into_iter().flatten().map(|(p, x, c)| (p, tirado(x), c)).collect();
-                    let da = self.mk(TK::Segun { subj: caja(s), brazos: out, copia, mueve, toma }, TN::Unit, pos);
+                    let da = self.mk(TK::Segun { subj: caja(s), brazos: out, copia, mueve, toma, une }, TN::Unit, pos);
                     return self.tras(antes, da);
                 }
                 let ty = ty.unwrap_or(TN::Never);
@@ -2030,7 +2030,7 @@ impl<'p> Tipador<'p> {
                     let xp = x.pos;
                     (p, self.coercer(x, &ty, xp), c)
                 }).collect();
-                let da = self.mk(TK::Segun { subj: caja(s), brazos: out, copia, mueve, toma }, ty, pos);
+                let da = self.mk(TK::Segun { subj: caja(s), brazos: out, copia, mueve, toma, une }, ty, pos);
                 self.tras(antes, da)
             }
         }
@@ -2737,7 +2737,7 @@ impl<'p> Tipador<'p> {
                 });
                 TStmt::Devuelve(v, *pos)
             }
-            Stmt::Sale { sigue, .. } => TStmt::Sale(*sigue),
+            Stmt::Sale { a, .. } => TStmt::Sale(*a),
             Stmt::Expr { expr, .. } => {
                 descarta(expr, &mut self.descartados);
                 TStmt::Expr(self.expr(expr, None, true, false))

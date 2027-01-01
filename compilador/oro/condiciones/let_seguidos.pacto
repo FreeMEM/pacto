@@ -1,0 +1,177 @@
+module condiciones.let_seguidos level 1
+
+// Un `if` y un `while` con varios `let`, y con otras condiciones delante, detrás o entre medias. Si falla algo, se hace el `else`, y
+// nadie ha entregado nada.
+
+type Caja {
+    nombre: Option[Text],
+    n: Option[I64],
+}
+
+type Nodo {
+    nombre: Text,
+    hijo: Option[Caja],
+    otro: Option[Text],
+}
+
+enum Cosa {
+    Nada,
+    Dos(a: Option[Text], b: Option[Text]),
+    Una(t: Text),
+}
+
+fn mitad(n: I64) -> Option[I64] { if n % 2 == 0 { Some(n / 2) } else { None } }
+
+fn nuevo(k: I64) -> Option[Text] effects { alloc } {
+    if k % 3 == 0 { None } else { Some(f"un texto largo de verdad {k}") }
+}
+
+fn sobre(t: ref Text) -> Option[Text] effects { alloc } { if t.ends_with("4") { None } else { Some(f"sobre {t}") } }
+
+fn suma(a: Option[I64], b: Option[I64]) -> I64 { if let Some(x) = a and let Some(y) = b { x + y } else { -1 } }
+
+fn mitades(n: I64) -> I64 {
+    if n > 3 and let Some(a) = mitad(n) and a > 2 and let Some(b) = mitad(a) and let Some(c) = mitad(b) { c }
+        else if let Some(a) = mitad(n) { -a }
+        else { 0 }
+}
+
+/// Se entregan los dos si están los dos; si no, siguen donde estaban.
+fn junta(c: Caja, d: Option[Text]) -> Text effects { alloc } {
+    if let Some(a) = c.nombre and let Some(b) = d {
+        let mut l: List[Text] = [];
+        l.push(a);
+        l.push(b);
+        l.join("+")
+    } else {
+        f"{c.nombre.unwrap_or("nada")} y {d.unwrap_or("nada")}"
+    }
+}
+
+/// Lo de dentro de lo de dentro sale de `n` cuando ya ha encajado todo.
+fn hondo(n: Nodo) -> Text effects { alloc } {
+    if let Some(p) = n.hijo and let Some(a) = p.nombre and a.len() > 2 and let Some(b) = sobre(ref a) {
+        let mut l: List[Text] = [];
+        l.push(a);
+        l.push(b);
+        l.join("/")
+    } else if let Some(t) = n.otro {
+        t
+    } else {
+        n.nombre
+    }
+}
+
+/// De lo que devuelve una llamada.
+fn de_llamadas(k: I64, l: mut List[Text]) -> Bool effects { alloc } {
+    if let Some(a) = nuevo(k) and let Some(b) = sobre(ref a) and let Some(c) = nuevo(k + 1) {
+        l.push(c);
+        l.push(a);
+        return b.len() > 3;
+    }
+    false
+}
+
+fn cosa(c: Cosa, l: mut List[Text]) -> Text effects { alloc } {
+    if let Cosa.Dos(a, b) = c and let Some(x) = a and l.len() < 100 and let Some(y) = b {
+        l.push(x);
+        y
+    } else {
+        match c {
+            Cosa.Una(t) => t,
+            Cosa.Dos(_, Some(t)) => t,
+            _ => "otra",
+        }
+    }
+}
+
+/// En su sitio.
+fn cambia(n: mut Nodo) -> Bool effects { alloc } {
+    if let Some(p) = mut n.hijo and let Some(t) = mut p.nombre {
+        t += "!";
+        n.nombre += ".";
+        true
+    } else {
+        n.nombre += "?";
+        false
+    }
+}
+
+/// El de detrás tapa al de delante si se llaman igual.
+fn tapa(a: Option[I64], b: Option[I64]) -> I64 { if let Some(x) = a and x > 0 and let Some(x) = b { x } else { 0 } }
+
+fn con_mut(t: ref Text) -> Text effects { alloc } {
+    if let Some(mut a) = sobre(ref t) and a.len() > 5 and let Some(b) = sobre(ref a) {
+        a += b;
+        a
+    } else {
+        "no"
+    }
+}
+
+fn recorre(l: mut List[I64], m: ref List[Option[I64]]) -> I64 {
+    let mut da = 0;
+    while let Some(k) = l.pop() and k >= 0 and let Some(v) = m[k] { da += v; }
+    da
+}
+
+fn cuenta(l: mut List[I64]) -> I64 {
+    let mut vueltas = 0;
+    while vueltas < 3 and let Some(k) = l.pop() {
+        if k == 0 { continue; }
+        if k == 9 { break; }
+        vueltas += 1;
+    }
+    vueltas
+}
+
+fn textos(l: mut List[Text]) -> U64 effects { alloc } {
+    let mut n: U64 = 0;
+    while let Some(t) = l.pop() and let Some(u) = sobre(ref t) {
+        n += u.len();
+        if t.ends_with("5") { break; }
+        if t.ends_with("7") { continue; }
+        n += 1;
+    }
+    n
+}
+
+fn de_una_vez(k: I64) -> Option[Text] effects { alloc } {
+    if k > 2 and let Some(a) = nuevo(k) and a.len() > 3 { Some(a) } else { nuevo(k + 1) }
+}
+
+/// Con el índice ya mirado delante, el acceso no puede fallar.
+fn en(l: ref List[Option[U8]], k: U64) -> U8 { if k < l.len() and let Some(x) = l[k] and x < 9 { x + 1 } else { 0 } }
+
+fn main(out: Key[Console]) effects { console.print, alloc } {
+    for a in [Some(3), None] { for b in [Some(40), None] { out.print(f"{suma(a, b)}"); } }
+    for n in [0, 3, 4, 7, 8, 16, 24, 48] { out.print(f"{n}: {mitades(n)}"); }
+    let dos = [nuevo(1), nuevo(0)];
+    for a in dos {
+        for b in dos {
+            out.print(junta(Caja { nombre: a.copy(), n: None }, b.copy()));
+            for c in [nuevo(3), nuevo(5)] {
+                let caja = Caja { nombre: a.copy(), n: Some(1) };
+                let mut n = Nodo { nombre: "un nombre de sobra", hijo: Some(caja), otro: c.copy() };
+                out.print(hondo(n.copy()));
+                out.print(f"{cambia(mut n)} {n.nombre} {hondo(n)}");
+            }
+            let mut l: List[Text] = [];
+            let t = cosa(Cosa.Dos(a.copy(), b.copy()), mut l);
+            out.print(f"{t} {l}");
+        }
+    }
+    let mut l: List[Text] = [];
+    out.print(cosa(Cosa.Una("una cosa bastante larga"), mut l) + cosa(Cosa.Nada, mut l));
+    for k in 0..9 { out.print(f"{k} {de_llamadas(k, mut l)} {l.len()} {de_una_vez(k).unwrap_or("nada")}"); }
+    out.print(l.join(", "));
+    out.print(f"{textos(mut l)} {l.len()} {textos(mut l)} {l.len()}");
+    out.print(f"{tapa(Some(1), Some(2))} {tapa(None, Some(2))} {tapa(Some(-1), Some(2))}");
+    for t in ["ab4", "abc", "abcd"] { out.print(con_mut(ref t)); }
+    let mut n = [1, 9, -1, 0, 1, 2];
+    let suyos = [Some(5), Some(6), Some(7)];
+    out.print(f"{recorre(mut n, ref suyos)} {n}");
+    let mut n = [1, 9, 1, 2, 0, 3, 0, 4, 0];
+    out.print(f"{cuenta(mut n)} {n} {cuenta(mut n)} {n}");
+    for k in 0..4 { out.print(f"{en(ref [Some(3), Some(9), None], k)}"); }
+}

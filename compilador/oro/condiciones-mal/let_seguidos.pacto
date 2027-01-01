@@ -1,0 +1,49 @@
+module condiciones_mal.let_seguidos level 1
+
+// Lo que mira un `let` de detrás de otra condición no entrega nada, porque puede que no se haga, y lo que liga solo está donde
+// encajan todos.
+
+fn nuevo(t: Text) -> Option[Text] { Some(t) }
+
+fn a(o: Option[Text], u: Text) -> Text { if let Some(_) = o and let Some(t) = nuevo(u) { t } else { "no" } }
+
+fn b(u: Text) -> Text { if u.len() > 3 and let Some(t) = nuevo(u) { t } else { "no" } }
+
+/// Lo que saca el de delante tampoco: aún es de `o`.
+fn c(o: Option[Text]) -> Text { if let Some(t) = o and let Some(v) = nuevo(t) { v } else { "no" } }
+
+/// Detrás está entregada, y en el `else`, no.
+fn d(o: Option[Text], p: Option[Text], l: mut List[Text]) effects { alloc } {
+    if let Some(t) = o and let Some(_) = p { l.push(t); } else { l.push(o.unwrap_or("")); }
+    l.push(o.unwrap_or(""));
+}
+
+/// Ese caso se queda `o`, así que los de detrás no pueden nombrarla.
+fn e(o: Option[Text], l: mut List[Text]) effects { alloc } {
+    if let Some(t) = o and let Some(v) = nuevo(o.copy().unwrap_or("")) {
+        l.push(t);
+        l.push(v);
+    }
+}
+
+fn f(o: Option[I64], n: I64) -> I64 {
+    while n and let Some(x) = o { return x; }
+    if n and let Some(x) = o { return x; }
+    if n > 3 and let Some(x) = n { return x; }
+    if let Some(x) = o and let Some(y) = o { x + y } else { y }
+}
+
+fn g(o: Option[I64], n: I64) -> I64 {
+    let x: I64 = if n > 3 and let Some(x) = o { x };
+    if n > 3 and let Some(y) = o { x + y } else { f"{n}" }
+}
+
+/// Lo que llevaba `mut` y tapa otro de detrás no se puede cambiar.
+fn h(o: Option[I64], p: Option[I64]) -> I64 {
+    if let Some(mut x) = o and let Some(x) = p {
+        x += 1;
+        x
+    } else {
+        0
+    }
+}

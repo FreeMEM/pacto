@@ -71,32 +71,91 @@ fn encaja(l: ref Leido, a: mut Arbol, n: U32, cuerpo: U32, en: U32, otro: U32) -
     pon(mut a, Forma.Segun, l.arbol.nodos[n].ficha, 0, [mira, uno, otro])
 }
 
-/// Un `if let` es un `match`, y un `while let`, `while true { match … { …, _ => { break; } } }`. `n`: el Si o el Mientras.
+/// Si el patrón `n` liga el nombre de esa ficha.
+fn liga(l: ref Leido, n: U32, ficha: U32) -> Bool {
+    let nodo = ref l.arbol.nodos[n];
+    (nodo.forma == Forma.PatronNombre and l.fichas[nodo.ficha].texto == l.fichas[ficha].texto)
+        or any(liga(ref l, analizador.hijo(ref l.arbol, n, k), ficha) for k in 0..nodo.cuantos)
+}
+
+/// Un `if` o un `while` con algún `let`. Cada uno es un `match { patrón => lo de dentro, _ => otro }`, con el del siguiente dentro
+/// de su caso, y lo que se mira antes que ellos, un `if`. Si no encaja uno de dentro, salta al `otro` del primero. Un `while` es
+/// `while true { … }`, y su `otro`, `{ break; }`. `n`: el Si o el Mientras.
 fn con_let(l: ref Leido, a: mut Arbol, n: U32) -> U32 effects { alloc } {
     let nodo = ref l.arbol.nodos[n];
     let mira = analizador.hijo(ref l.arbol, n, 0);
-    let ficha = l.arbol.nodos[mira].ficha;
+    let varias = l.arbol.nodos[mira].forma == Forma.Seguidas;
+    let miran = if varias {
+        [analizador.hijo(ref l.arbol, mira, k) for k in 0..l.arbol.nodos[mira].cuantos]
+    } else {
+        [mira]
+    };
+    let primera = ref l.arbol.nodos[miran[0]];
+    // Donde está el primer `let`, o el `if` si delante va otra condición.
+    let ficha = if primera.forma == Forma.Encaja { primera.ficha } else { nodo.ficha };
     let suyo = analizador.hijo(ref l.arbol, n, 1);
     let mut dentro: List[U32] = [];
-    copias(ref l, mut a, analizador.hijo(ref l.arbol, mira, 0), mut dentro);
-    let cuerpo = resto(ref l, mut a, suyo, l.arbol.nodos[suyo].ficha, 0, dentro);
-    if nodo.forma == Forma.Si {
-        let otro = analizador.hijo(ref l.arbol, n, 2);
-        if otro == 0 {
-            let nada = pon(mut a, Forma.Bloque, ficha, 0, []);
-            return encaja(ref l, mut a, mira, cuerpo, ficha, nada);
+    for k, y in miran {
+        if l.arbol.nodos[y].forma != Forma.Encaja { continue; }
+        let mut suyas: List[U32] = [];
+        copias(ref l, mut a, analizador.hijo(ref l.arbol, y, 0), mut suyas);
+        for x in suyas {
+            let nombre = a.nodos[x].ficha;
+            // De uno que se llame como otro de un `let` de detrás no queda nada que cambiar.
+            let tapado = any(liga(ref l, analizador.hijo(ref l.arbol, m, 0), nombre) for m in miran[k + 1..]);
+            if not tapado { dentro.push(x); }
         }
-        let si_no = pasa(ref l, mut a, otro);
-        // Delante de lo del `else` va el `else`.
-        return encaja(ref l, mut a, mira, cuerpo, l.arbol.nodos[otro].ficha - 1, si_no);
     }
-    let sale = pon(mut a, Forma.Rompe, ficha, 0, []);
-    let sale = pon(mut a, Forma.Bloque, ficha, 0, [sale]);
-    let segun = encaja(ref l, mut a, mira, cuerpo, ficha, sale);
-    let dentro = pon(mut a, Forma.Bloque, ficha, 1, [segun]);
+    let si_no = if nodo.forma == Forma.Si { analizador.hijo(ref l.arbol, n, 2) } else { 0 };
+    // Delante de lo del `else` va el `else`.
+    let en = if si_no == 0 { ficha } else { l.arbol.nodos[si_no].ficha - 1 };
+    let mut cuerpo = resto(ref l, mut a, suyo, l.arbol.nodos[suyo].ficha, 0, dentro);
+    let mut da: U32 = 0;
+    for k, m in miran reversed {
+        let otro = if k == 0 and si_no != 0 {
+            pasa(ref l, mut a, si_no)
+        } else {
+            let mut salta: List[U32] = [];
+            if k > 0 { salta.push(pon(mut a, Forma.SiNo, en, 0, [])); }
+            if k == 0 and nodo.forma == Forma.Mientras { salta.push(pon(mut a, Forma.Rompe, en, 0, [])); }
+            pon(mut a, Forma.Bloque, en, 0, salta)
+        };
+        da = if l.arbol.nodos[m].forma == Forma.Encaja {
+            encaja(ref l, mut a, m, cuerpo, en, otro)
+        } else {
+            let cierta = pasa(ref l, mut a, m);
+            let otro = if nodo.forma == Forma.Si and si_no == 0 { 0 } else { en_bloque(mut a, otro) };
+            pon(mut a, Forma.Si, nodo.ficha, 0, [cierta, cuerpo, otro])
+        };
+        cuerpo = pon(mut a, Forma.Bloque, a.nodos[da].ficha, 1, [da]);
+    }
+    if nodo.forma == Forma.Si { return da; }
     // Es `true`: su ficha no es `false` (`es_cierto`).
     let siempre = pon(mut a, Forma.Logico, ficha, 0, []);
-    pon(mut a, Forma.Mientras, nodo.ficha, nodo.dato, [siempre, dentro])
+    pon(mut a, Forma.Mientras, nodo.ficha, nodo.dato, [siempre, cuerpo])
+}
+
+/// Lo que va en un `else`, que puede ser otro `if`.
+fn en_bloque(a: mut Arbol, n: U32) -> U32 effects { alloc } {
+    if n == 0 or a.nodos[n].forma == Forma.Bloque { n } else { pon(mut a, Forma.Bloque, a.nodos[n].ficha, 1, [n]) }
+}
+
+/// Si es el `match` de un `let` que va detrás de otra condición del mismo `if`.
+pub fn es_seguido(l: ref Leido, n: U32) -> Bool {
+    let nodo = ref l.arbol.nodos[n];
+    if nodo.forma != Forma.Segun or nodo.cuantos != 3 { return false; }
+    let otro = analizador.hijo(ref l.arbol, analizador.hijo(ref l.arbol, n, 2), 1);
+    l.arbol.nodos[otro].cuantos == 1 and l.arbol.nodos[analizador.hijo(ref l.arbol, otro, 0)].forma == Forma.SiNo
+}
+
+/// Si lo que hace un caso es mirar el `let` que va detrás del suyo en el mismo `if`.
+pub fn le_sigue(l: ref Leido, brazo: U32) -> Bool {
+    let x = analizador.hijo(ref l.arbol, brazo, 1);
+    let nodo = ref l.arbol.nodos[x];
+    nodo.forma == Forma.Bloque
+        and nodo.cuantos == 1
+        and nodo.dato == 1
+        and es_seguido(ref l, analizador.hijo(ref l.arbol, x, 0))
 }
 
 /// Un `f"a{x}b"` es `"a" + x + "b"`, sin los trozos vacíos que no sean el primero.
@@ -532,14 +591,11 @@ fn pasa(l: ref Leido, a: mut Arbol, n: U32) -> U32 effects { alloc } {
     if nodo.forma == Forma.Texto { return pon(mut a, Forma.Texto, ficha, ficha, []); }
     if nodo.forma == Forma.Bloque { return resto(ref l, mut a, n, ficha, 0, []); }
     if nodo.forma in [Forma.Si, Forma.Mientras]
-            and l.arbol.nodos[analizador.hijo(ref l.arbol, n, 0)].forma == Forma.Encaja {
+            and l.arbol.nodos[analizador.hijo(ref l.arbol, n, 0)].forma in [Forma.Encaja, Forma.Seguidas] {
         return con_let(ref l, mut a, n);
     }
     let mut hijos: List[U32] = [pasa(ref l, mut a, analizador.hijo(ref l.arbol, n, k)) for k in 0..nodo.cuantos];
-    if nodo.forma == Forma.Si and hijos[2] != 0 {
-        let otro = hijos[2];
-        if a.nodos[otro].forma != Forma.Bloque { hijos[2] = pon(mut a, Forma.Bloque, a.nodos[otro].ficha, 1, [otro]); }
-    }
+    if nodo.forma == Forma.Si { hijos[2] = en_bloque(mut a, hijos[2]); }
     if nodo.forma == Forma.Asigna and l.fichas[nodo.dato].texto != "=" {
         hijos[1] = pon(mut a, Forma.Binario, nodo.dato, 1, [hijos[0], hijos[1]]);
     }

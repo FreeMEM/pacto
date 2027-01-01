@@ -614,9 +614,9 @@ impl<'a> Comprobador<'a> {
         if self.is_copy(&v.ty) {
             return;
         }
-        if self.ctx().en_condicion.is_some_and(|u| v.uid <= u) {
+        if let Some((_, que)) = self.ctx().en_condicion.filter(|(u, _)| v.uid <= *u) {
             let n = &v.name;
-            self.err_con("E0506", "copia_escondida", format!("la condición de detrás de un patrón no puede entregar '{n}'"), pos,
+            self.err_con("E0506", "copia_escondida", format!("{que} no puede entregar '{n}'"), pos,
                          vec![Arreglo::nuevo("copiar", format!("pásalo con 'ref {n}', o entrega una copia: {n}.copy()"))]);
             return;
         }

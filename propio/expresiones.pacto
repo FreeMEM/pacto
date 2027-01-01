@@ -265,6 +265,8 @@ fn sentencia(c: mut Comprobador, n: U32) effects { alloc } {
                 propiedad.salta(mut c, false);
             }
         },
+        // Lo que mira un `let` que va detrás de otra condición no entrega nada (`en_condicion`).
+        Forma.SiNo => {},
         Forma.Continua => {
             if c.d.bucles.is_empty() {
                 mal(mut c, "E0710", "continue solo vale dentro de un while o un for", f);
@@ -317,11 +319,9 @@ fn guarda(c: mut Comprobador, n: U32) effects { alloc } {
     let mut vista = if base.es_fija(ref c, valor) { None } else { vista_de(mut c, valor) };
     let cambia = c.l.arbol.nodos[n].dato == 1;
     // Para cambiarla hace falta que sea propia: se saca de donde esté, si se puede. Un texto lleva su cabecera.
-    if cambia and forma(ref c, valor) == Forma.Variable {
-        if let Some(v) = propiedad.la_de(mut c, valor) {
-            let b = base_de(mut c, c.d.vars[v].tipo);
-            if c.d.vars[v].saca.is_some() and b != 0 and tipos.nombre(ref c.t, b) != c.t.s.texto { vista = None; }
-        }
+    if cambia and forma(ref c, valor) == Forma.Variable and let Some(v) = propiedad.la_de(mut c, valor) {
+        let b = base_de(mut c, c.d.vars[v].tipo);
+        if c.d.vars[v].saca.is_some() and b != 0 and tipos.nombre(ref c.t, b) != c.t.s.texto { vista = None; }
     }
     let antes = c.d.vale_ref;
     c.d.vale_ref = forma(ref c, valor) == Forma.Presta;
@@ -1380,9 +1380,15 @@ fn si(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects { 
     let f = ficha(ref c, n);
     let x = hijo(ref c, n, 0);
     let mira = llano.pregunta(ref c.l, n);
-    condicion(mut c, x, if mira == "" { "la condición de if" } else { "lo que mira " + mira });
     let uno = hijo(ref c, n, 1);
     let otro = hijo(ref c, n, 2);
+    // El `if` de un `while a and let …`, que da una vuelta mientras todo se cumpla.
+    let de_while = otro != 0
+        and cuantos(ref c, otro) == 1
+        and forma(ref c, hijo(ref c, otro, 0)) == Forma.Rompe
+        and ficha(ref c, otro) == f;
+    let suya = if de_while { "la condición de while" } else { "la condición de if" };
+    condicion(mut c, x, if mira == "" { suya } else { "lo que mira " + mira });
     let antes = c.d.idas.copy();
     let t1 = bloque(mut c, uno, consume, vuelve);
     let tras_uno = c.d.idas.copy();
@@ -1451,7 +1457,15 @@ fn segun(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects
     // El valor de un `unsafe` es de quien lo mira, como el de una llamada.
     let lo_consume = forma(ref c, quien) == Forma.Inseguro;
     let con_mut = analizador.lugar_mirado(ref c.l, quien);
+    let fuera = c.d.en_condicion;
+    let en_un_let = c.d.en_un_let;
+    if llano.es_seguido(ref c.l, n) {
+        c.d.en_condicion = c.d.vars.len();
+        c.d.en_un_let = true;
+    }
     let suyo = expresion(mut c, if con_mut == 0 { quien } else { con_mut }, lo_consume, false);
+    c.d.en_condicion = fuera;
+    c.d.en_un_let = en_un_let;
     if c.l.fichas[f].texto == "in" { consejos.niega_la_cuenta(mut c, quien, ref "in"); }
     if con_mut != 0 and suyo != 0 { se_presta_con_mut(mut c, con_mut, "mut", true); }
     let suyo = tipos.fija_dentro(mut c.t, suyo);
@@ -1490,9 +1504,11 @@ fn segun(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects
             let fuera = c.d.en_condicion;
             let mira = c.d.solo_mira;
             c.d.en_condicion = hay;
+            c.d.en_un_let = false;
             if miran_detras(ref c, n, k) { c.d.solo_mira = hay; }
             condicion(mut c, hijo(ref c, brazo, 2), "la condición de detrás de un patrón");
             c.d.en_condicion = fuera;
+            c.d.en_un_let = en_un_let;
             c.d.solo_mira = mira;
         }
         let t = expresion(mut c, x, consume, vuelve);

@@ -73,6 +73,8 @@ pub enum Forma {
     Retorna,
     Rompe,
     Continua,
+    /// Solo tras `propio.llano`: un `let` que va detrás de otra condición no encaja, y se hace el `else` de todas.
+    SiNo,
     /// Una expresión como sentencia. `dato`: 1 si lleva `;`.
     Suelta,
 
@@ -128,16 +130,19 @@ pub enum Forma {
     Argumento,
     /// Solo tras `propio.llano`: escribe un valor dentro de un `f"…"`.
     EnTexto,
-    /// Condición o Encaja, Bloque, Bloque o Si?.
+    /// Condición, Encaja o Seguidas, Bloque, Bloque o Si?.
     Si,
     /// `let Some(x) = v and c`, detrás de un `if` o un `while`. Patrón, valor y, si la lleva, su condición. `dato`: la ficha del
     /// primer `and`, o 0.
     Encaja,
+    /// Lo que mira un `if` o un `while` con más de un `let`, o con otra condición delante: un Encaja por cada uno, y antes, si la
+    /// hay, esa condición. El `and` de cada Encaja va delante de su ficha.
+    Seguidas,
     /// Lo que se mira y un Brazo por caso.
     Segun,
     /// Patrón, expresión y, si la lleva, su condición. `dato`: la ficha del `if` o del `and` de ella, o 0.
     Brazo,
-    /// Condición o Encaja, Bloque.
+    /// Condición, Encaja o Seguidas, Bloque.
     Mientras,
     /// `dato`: la ficha de su variable. Inicio, fin?, Bloque, y Lista de Nombre (si es `par for`: las de
     /// `with mut`) o AlReves?.
@@ -224,7 +229,7 @@ pub fn sin_parentesis(a: ref Arbol, n: U32) -> U32 {
 pub fn sale(a: ref Arbol, n: U32) -> Bool {
     let cuantos: U64 = a.nodos[n].cuantos;
     match a.nodos[n].forma {
-        Forma.Retorna | Forma.Rompe | Forma.Continua => true,
+        Forma.Retorna | Forma.Rompe | Forma.Continua | Forma.SiNo => true,
         Forma.Suelta | Forma.Parentesis => sale(ref a, hijo(ref a, n, 0)),
         Forma.Inseguro => sale(ref a, hijo(ref a, n, 1)),
         Forma.Bloque => any(sale(ref a, hijo(ref a, n, k)) for k in 0..cuantos),
@@ -988,9 +993,34 @@ pub fn lugar_mirado(l: ref Leido, n: U32) -> U32 {
     if x.forma == Forma.Unario and l.fichas[x.ficha].texto == "mut" { hijo(ref l.arbol, n, 0) } else { 0 }
 }
 
-/// Lo que se mira en un `if` o un `while`: algo que es cierto o no, o `let Some(x) = valor and x > 3`.
+/// Un `and` y detrás un `let`.
+fn sigue_un_let(p: ref Analizador) -> Bool { hay(ref p, "and") and hay_en(ref p, 1, "let") }
+
+/// Lo que mira un `if` o un `while`: condiciones y `let Some(x) = valor`, con `and` entre ellas. Una condición de detrás de un
+/// `let` va con él.
 fn condicion(p: mut Analizador, que: Text) -> Result[(), Fallo] effects { alloc } {
-    if not hay(ref p, "let") { return expresion(mut p, true); }
+    let base = p.pila.len();
+    let ficha = p.i;
+    if hay(ref p, "let") {
+        mira_un_let(mut p, f"{que} let")?;
+    } else {
+        expresion(mut p, true)?;
+        if not sigue_un_let(ref p) { return Ok(()); }
+    }
+    while sigue_un_let(ref p) {
+        p.i += 1;
+        mira_un_let(mut p, "let")?;
+    }
+    if hay(ref p, "or") {
+        let como = "con 'or' puede no haber lo que saca el 'let': usa 'and', o pon el 'or' entre paréntesis";
+        return Err(sintaxis(ref p, p.i, como));
+    }
+    if p.pila.len() > base + 1 { cierra(mut p, Forma.Seguidas, ficha, 0, base); }
+    Ok(())
+}
+
+/// `detras`: lo que va delante de la variante.
+fn mira_un_let(p: mut Analizador, detras: Text) -> Result[(), Fallo] effects { alloc } {
     let base = p.pila.len();
     let ficha = p.i;
     let vale = hay_saca(ref p);
@@ -999,23 +1029,19 @@ fn condicion(p: mut Analizador, que: Text) -> Result[(), Fallo] effects { alloc 
         return Err(sintaxis(
             ref p,
             p.i,
-            f"detrás de '{que} let' va una variante con lo que lleva, como Some(x) u Ok(x)",
+            f"detrás de '{detras}' va una variante con lo que lleva, como Some(x) u Ok(x)",
         ));
     }
     patron_de_let(mut p)?;
     let de = ultimo(ref p);
     mirado(mut p, de, 3, true)?;
     let une = p.i;
-    let lleva = come(mut p, "and");
+    let lleva = not sigue_un_let(ref p) and come(mut p, "and");
     if lleva {
         let guardado = p.sin_registro;
         p.sin_registro = true;
         binaria(mut p, 2)?;
         p.sin_registro = guardado;
-    }
-    if hay(ref p, "or") {
-        let como = "con 'or' puede no haber lo que saca el 'let': usa 'and', o pon el 'or' entre paréntesis";
-        return Err(sintaxis(ref p, p.i, como));
     }
     cierra(mut p, Forma.Encaja, ficha, if lleva { une } else { 0 }, base);
     Ok(())
@@ -1354,7 +1380,9 @@ fn binaria(p: mut Analizador, minima: U64) -> Result[(), Fallo] effects { alloc 
     let base = p.pila.len() - 1;
     while true {
         let pregunta = hay_in(ref p);
-        let une = if pregunta { 3 } else { fuerza(ref p.f[p.i]) };
+        let mut une = if pregunta { 3 } else { fuerza(ref p.f[p.i]) };
+        // Fuera de paréntesis, donde tampoco vale un registro: es otra condición del `if`.
+        if une == 2 and p.sin_registro and sigue_un_let(ref p) { une = 0; }
         if une < minima or une == 0 { return Ok(()); }
         if pregunta {
             esta(mut p, base)?;
@@ -1363,6 +1391,11 @@ fn binaria(p: mut Analizador, minima: U64) -> Result[(), Fallo] effects { alloc 
             p.i += 1;
             binaria(mut p, une + 1)?;
             cierra(mut p, Forma.Binario, signo, 0, base);
+        }
+        if une == 1 and p.sin_registro and sigue_un_let(ref p) {
+            let suya = p.arbol.nodos[ultimo(ref p)].ficha;
+            let como = "con 'or' puede no haber lo que saca el 'let': pon el 'or' entre paréntesis";
+            return Err(sintaxis(ref p, suya, como));
         }
         if une == 3 and (hay_in(ref p) or fuerza(ref p.f[p.i]) == 3) {
             return Err(sintaxis(ref p, p.i, "las comparaciones no se encadenan: usa 'and' entre ellas"));
@@ -1638,7 +1671,7 @@ fn primaria(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
         return Err(sintaxis(
             ref p,
             p.i,
-            "'let' solo va justo detrás de un 'if' o un 'while': pon un if dentro de otro",
+            "aquí no va un 'let': va detrás de un 'if', de un 'while' o de un 'and' suyo que no esté entre paréntesis",
         ));
     }
     if es_reservada(ref p) { return Err(reservada(ref p, p.i, " para una versión futura de Pacto")); }

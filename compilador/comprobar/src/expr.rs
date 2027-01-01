@@ -316,7 +316,10 @@ impl<'a> Comprobador<'a> {
             ExprK::Method { recv, nombre, args } => self.x_method(recv, nombre, args, e.pos),
             ExprK::If { cond, then, els } => {
                 let ct = self.expr(cond, false, false);
-                let que = e.pregunta().map_or("la condición de if".into(), |n| format!("lo que mira {n}"));
+                // El `if` de un `while a and let …`, que da una vuelta mientras todo se cumpla.
+                let de_while = els.as_ref().is_some_and(|b| matches!(b.stmts[..], [Stmt::Sale { a: Salto::Rompe, pos }] if pos == e.pos));
+                let suya = if de_while { "la condición de while" } else { "la condición de if" };
+                let que = e.pregunta().map_or(suya.into(), |n| format!("lo que mira {n}"));
                 self.expect_type(&bool_t(), &ct, cond.pos, &que);
                 let start = self.ctx().moved.clone();
                 let (t1, d1) = self.block(then, consume, returning);
@@ -459,7 +462,12 @@ impl<'a> Comprobador<'a> {
             ExprK::Match { subj, brazos } => {
                 // El valor de un `unsafe` es de quien lo mira, como el de una llamada.
                 let lugar = subj.con_mut();
+                let antes = self.ctx().en_condicion;
+                if e.es_seguido() {
+                    self.ctx().en_condicion = Some((self.uids, "lo que mira un 'let' de detrás de otra condición"));
+                }
                 let st = self.expr(lugar.unwrap_or(subj), matches!(subj.k, ExprK::Unsafe { .. }), false);
+                self.ctx().en_condicion = antes;
                 if e.es_in() {
                     self.niega_la_cuenta(subj, "in");
                 }
@@ -500,7 +508,8 @@ impl<'a> Comprobador<'a> {
                     }
                     if let Some(c) = &b.si {
                         let hasta = Some(self.uids);
-                        let antes = (std::mem::replace(&mut self.ctx().en_condicion, hasta), self.ctx().solo_mira);
+                        let suya = hasta.map(|u| (u, "la condición de detrás de un patrón"));
+                        let antes = (std::mem::replace(&mut self.ctx().en_condicion, suya), self.ctx().solo_mira);
                         // Con `_` detrás, lo que cambie ya no lo mira ningún otro caso.
                         if brazos[k + 1..].iter().any(|b| b.si.is_some() || !matches!(b.patron.k, PatronK::Wild)) {
                             self.ctx().solo_mira = hasta;

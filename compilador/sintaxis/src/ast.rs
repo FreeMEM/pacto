@@ -273,9 +273,19 @@ pub enum Stmt {
     Abre { tipo: String, campos: Vec<CampoAbierto>, valor: Expr, pos: Pos },
     Assign { destino: Expr, valor: Expr, pos: Pos },
     Return { valor: Option<Expr>, pos: Pos },
-    /// `break;`, o `continue;` si `sigue`.
-    Sale { sigue: bool, pos: Pos },
+    Sale { a: Salto, pos: Pos },
     Expr { expr: Expr, semi: bool, pos: Pos },
+}
+
+/// A dónde se va sin acabar el bloque.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Salto {
+    /// `break;`
+    Rompe,
+    /// `continue;`
+    Sigue,
+    /// Al `else` de un `if` que lleva varias condiciones, cuando no encaja un `let` que va detrás de otra. No se escribe.
+    SiNo,
 }
 
 impl Param {
@@ -454,6 +464,12 @@ impl Expr {
         }
     }
 
+    /// Si es el `match` de un `let` que va detrás de otra condición del mismo `if`: si no encaja, se hace el `else` de todas.
+    pub fn es_seguido(&self) -> bool {
+        let ExprK::Match { brazos, .. } = &self.k else { return false };
+        matches!(brazos.last(), Some(Brazo { puesto: true, cuerpo: Expr { k: ExprK::Block(b), .. }, .. }) if matches!(b.stmts[..], [Stmt::Sale { a: Salto::SiNo, .. }]))
+    }
+
     /// Si es el `match` en que se convierte un `f(x) in a..b`.
     pub fn es_in(&self) -> bool {
         matches!(&self.k, ExprK::Match { brazos, .. } if matches!(&brazos[..], [b] if matches!(&b.patron.k, PatronK::Bind(n) if n == "in")))
@@ -540,6 +556,16 @@ pub struct Brazo {
     pub pos: Pos,
     /// El de `_` de un `if let`, un `while let` o un `let … else`, que nadie ha escrito.
     pub puesto: bool,
+}
+
+impl Brazo {
+    /// El `match` del `let` que va detrás de este en el mismo `if`.
+    pub fn seguido(&self) -> Option<&Expr> {
+        match &self.cuerpo.k {
+            ExprK::Block(Bloque { stmts, cola: Some(c), .. }) if stmts.is_empty() && c.es_seguido() => Some(c),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

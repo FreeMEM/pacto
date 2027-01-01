@@ -24,7 +24,8 @@ Lenguaje:
 - La llamada repite el modo de paso: `f(ref x)`, `f(mut x)`. Con `ref` vale algo recién hecho: `f(ref nombre(3))`, `f(ref [1, 2])`; vive hasta que acaba la sentencia.
 - `c in [10, 13]`, `c in 48..=57`, `c in 0..n`, `x in lista` y `not in`; el analizador los convierte en comparaciones (`analizar::esta`, `llano.esta`).
 - `48..=57 =>` y `A..B =>` en un `match`: `PatronK::Rango` con sus dos lados y `Patron::tramo`, que da el primero y el último (`Forma.PatronRango` y `casos.tramo`). En la MIR son dos comparaciones. Lo que no cubren unos números lo dice `huecos` (`patrones.rs`, `casos.pacto`). A qué casos no se llega nunca (W0204), `cubierto`, ahí mismo; se avisa al acabar la función, si no tiene errores.
-- `if let Some(x) = v { } else { }` y `while let Some(x) = l.pop() { }`, además de `let Some(x) = v else { return; };`. Son un `match` (`analizar::encaja`, `llano.con_let`), y lo de detrás de un `and`, la condición de su caso.
+- `if let Some(x) = v { } else { }` y `while let Some(x) = l.pop() { }`, además de `let Some(x) = v else { return; };`. Son un `match` (`analizar::encadena`, `llano.con_let`), y lo de detrás de un `and`, la condición de su caso.
+- `if n > 3 and let Some(x) = v and x > n and let Ok(y) = f(x) { } else { }`, y en un `while`: cada `let` es un `match` dentro del caso del de antes, y si no encaja salta al `else` de fuera (`Salto::SiNo`, `Forma.SiNo`). Lo que sacan se entrega cuando encaja el último (`por_sacar`, en `bajar.rs` y `baja.pacto`).
 - `if let Some(x) = mut lugar { x.n = 1; }`, `match mut lugar { }`, y con `while let` y `let … else`: `x` es lo que hay dentro, y se cambia ahí.
 - Los préstamos no salen de la función: sin tiempos de vida.
 - Contratos `requires`/`ensures` con frase opcional: `requires by > 0 "hay que sumar al menos 1"`.

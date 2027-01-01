@@ -632,10 +632,15 @@ pub fn mueve(c: mut Comprobador, v: U32, f: U32, vuelve: Bool) effects { alloc }
     if se_copia(mut c, c.d.vars[v].tipo) { return; }
     if v < c.d.en_condicion {
         let como = suyo(ref c, v);
+        let que = if c.d.en_un_let {
+            "lo que mira un 'let' de detrás de otra condición"
+        } else {
+            "la condición de detrás de un patrón"
+        };
         mal_con(
             mut c,
             "E0506",
-            f"la condición de detrás de un patrón no puede entregar '{como}'",
+            f"{que} no puede entregar '{como}'",
             f,
             arregla("copiar", f"pásalo con 'ref {como}', o entrega una copia: {como}.copy()"),
         );

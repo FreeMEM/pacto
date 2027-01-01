@@ -135,8 +135,9 @@ pub(crate) struct FnCtx {
     pub abiertos: Vec<Abierto>,
     /// Lo que un `for` está recorriendo: no cambia dentro del bucle (E0505).
     pub recorridas: Vec<Mirada>,
-    /// En la condición de detrás de un patrón: la última variable de fuera de ella. Ni esa ni las de antes se entregan.
-    pub en_condicion: Option<u64>,
+    /// En la condición de detrás de un patrón, o en lo que mira un `let` de detrás de otra condición: la última variable de fuera, y
+    /// cuál de las dos es. Ni esa variable ni las de antes se entregan, porque puede que no se cumpla.
+    pub en_condicion: Option<(u64, &'static str)>,
     /// Lo mismo, si detrás hay más casos que miran: tampoco cambian.
     pub solo_mira: Option<u64>,
     /// Los casos a los que no se llega nunca.
@@ -1185,14 +1186,17 @@ impl<'a> Comprobador<'a> {
                 }
                 true
             }
-            Stmt::Sale { sigue, pos } => {
+            // Lo que mira un `let` que va detrás de otra condición no entrega nada (`en_condicion`).
+            Stmt::Sale { a: Salto::SiNo, .. } => true,
+            Stmt::Sale { a, pos } => {
+                let sigue = *a == Salto::Sigue;
                 let c = self.ctx();
                 let entregado = c.moved.clone();
                 match c.bucles.last_mut() {
-                    Some(b) if *sigue => b.siguen.push(entregado),
+                    Some(b) if sigue => b.siguen.push(entregado),
                     Some(b) => b.salen.push(entregado),
                     None => {
-                        let que = if *sigue { "continue" } else { "break" };
+                        let que = if sigue { "continue" } else { "break" };
                         self.err("E0710", "fuera_de_bucle", format!("{que} solo vale dentro de un while o un for"), *pos);
                     }
                 }
