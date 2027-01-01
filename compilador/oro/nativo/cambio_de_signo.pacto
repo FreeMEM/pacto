@@ -1,0 +1,61 @@
+module nativo.cambio_de_signo
+
+// `if c { -v } else { v }` se escribe sin saltar: se hacen los dos lados. Que no quepa solo para si toca.
+
+type Onda {
+    va: I32,
+    otra: I16,
+}
+
+fn signo(v: I32, c: Bool) -> I32 { if c { -v } else { v } }
+
+fn al_reves(v: I32, c: Bool) -> I32 { if c { 7 } else { 0 - v } }
+
+fn de_dos(o: ref Onda, c: U32) -> I32 {
+    let fuera = if c & 1 != 0 { -o.va } else { o.va };
+    fuera + (if c & 2 != 0 { o.otra } else { -o.otra })
+}
+
+// Lo que no toca se queda como estaba, también en lo que se presta con `mut` y en lo de la vuelta anterior.
+fn cambia(v: mut I64, c: U32) -> I64 {
+    let mut w: I64 = 100;
+    for i in 0..6 {
+        if (c >> i) & 1 != 0 { v = -v; }
+        w = if (c >> i) & 1 == 0 {
+            let menos = -w;
+            menos
+        } else {
+            w
+        };
+        w += i;
+    }
+    w
+}
+
+fn cada_vez(l: ref List[I8]) -> I64 {
+    let mut s: I64 = 0;
+    let mut abajo = false;
+    for x in l {
+        let v: I64 = if abajo { -x } else { x };
+        s = s * 3 + v;
+        abajo = not abajo;
+    }
+    s
+}
+
+fn main(out: Key[Console]) effects { alloc, console.print } {
+    let menor: I32 = -2147483648;
+    out.print(f"{signo(5, true)} {signo(5, false)} {signo(menor, false)} {signo(menor + 1, true)}");
+    out.print(f"{al_reves(5, true)} {al_reves(5, false)} {al_reves(menor, true)}");
+    let o = Onda { va: 300, otra: -20 };
+    for c in 0..4 { out.print(de_dos(ref o, c)); }
+    for c in [0, 5, 18, 63] {
+        let mut v: I64 = 9;
+        let w = cambia(mut v, c);
+        out.print(f"{v} {w}");
+    }
+    out.print(cada_vez(ref [1, 2, 3, -4, 5]));
+    // La segunda no cabe, pero no toca; la primera sí toca.
+    out.print(cada_vez(ref [-128, 1, -128]));
+    out.print(signo(menor, true));
+}

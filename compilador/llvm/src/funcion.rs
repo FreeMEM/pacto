@@ -2,6 +2,7 @@
 //! dirección) y cada bandera otra (`i1`); `mem2reg` de LLVM las pasa a registros. Lo que ocupa mucho (`Gen::grande`) no
 //! es nunca un valor de LLVM: se maneja por su dirección, se copia al recibirlo y se devuelve escribiéndolo en `%sale`.
 
+use crate::cortos::{cortos, de_antes};
 use crate::{Cuerpo, Gen};
 use pacto_comprobar::tipos::lee_entero;
 use pacto_mir::*;
@@ -15,6 +16,10 @@ pub(crate) struct F<'a, 'm> {
     /// Las listas prestadas con `ref`: su cabecera no cambia mientras dura la llamada (nadie más la puede cambiar,
     /// E0505), así que su puntero y su largo se leen una vez al entrar: (puntero a los datos, largo).
     cabeceras: HashMap<LocalId, (String, String)>,
+    /// Mientras se escribe un lado de un `if` sin saltar (`cortos`), si es el que toca.
+    pub toca: Option<String>,
+    /// Lo que puede valer algo de antes de ese lado.
+    de_antes: HashSet<LocalId>,
 }
 
 pub(crate) fn nombre_llvm(f: &str) -> String {
@@ -68,7 +73,7 @@ fn tablas(g: &mut Gen, f: &FuncionMir) -> HashMap<LocalId, String> {
 
 pub(crate) fn generar(g: &mut Gen, f: &FuncionMir) -> String {
     let tablas = tablas(g, f);
-    let mut x = F { g, f, c: Cuerpo::default(), banderas: HashMap::new(), cabeceras: HashMap::new() };
+    let mut x = F { g, f, c: Cuerpo::default(), banderas: HashMap::new(), cabeceras: HashMap::new(), toca: None, de_antes: HashSet::new() };
     let mut params = Vec::new();
     let por_fuera = !x.g.prog.devuelve_puntero(&f.nombre) && x.g.grande(&f.ret);
     if por_fuera {
@@ -120,14 +125,29 @@ pub(crate) fn generar(g: &mut Gen, f: &FuncionMir) -> String {
     if f.cuenta_llamadas {
         x.c.entrada += "  %prof = load i64, ptr @pacto.prof\n  %prof1 = add i64 %prof, 1\n  store i64 %prof1, ptr @pacto.prof\n";
     }
-    for (i, b) in f.bloques.iter().enumerate() {
+    let cortos = cortos(x.g.prog, f);
+    if !cortos.is_empty() {
+        x.de_antes = de_antes(f);
+    }
+    let lados: HashSet<BloqueId> = cortos.values().flat_map(|c| [c.0, c.1]).collect();
+    for (i, b) in f.bloques.iter().enumerate().filter(|(i, _)| !lados.contains(i)) {
         x.c.etiqueta(&format!("b{i}"));
         for ins in &b.instr {
             if !matches!(ins, Instr::Asigna(l, _) if tablas.contains_key(&l.local)) {
                 x.instr(ins);
             }
         }
-        x.fin(&b.fin);
+        let (Some((si, no, sigue)), Fin::Si(o, ..)) = (cortos.get(&i), &b.fin) else {
+            x.fin(&b.fin);
+            continue;
+        };
+        let toca = x.op(o);
+        x.toca = Some(toca.clone());
+        f.bloques[*si].instr.iter().for_each(|ins| x.instr(ins));
+        x.toca = Some(x.c.op("xor", "i1", &toca, "true"));
+        f.bloques[*no].instr.iter().for_each(|ins| x.instr(ins));
+        x.toca = None;
+        x.fin(&Fin::Salta(*sigue));
     }
     let rt = match () {
         _ if por_fuera => "void".to_string(),
@@ -295,8 +315,12 @@ impl F<'_, '_> {
             }
             Instr::Asigna(l, v) => {
                 let t = self.tipo(l);
-                let val = self.valor(v, &t);
+                let mut val = self.valor(v, &t);
                 let p = self.dir(l);
+                if let Some(toca) = self.toca.clone() && self.de_antes.contains(&l.local) {
+                    let antes = self.g.lee(&mut self.c, &t, &p);
+                    val = self.c.escoge(&self.g.ty(&t), &toca, &val, &antes);
+                }
                 self.g.guarda(&mut self.c, &t, &val, &p);
             }
             Instr::Bandera(l, b) => {
@@ -372,9 +396,7 @@ impl F<'_, '_> {
     /// `y` si se cumple `y cual x`; si no, `x`.
     fn elige(&mut self, cual: &str, lt: &str, x: &str, y: &str) -> String {
         let si = self.c.op(cual, lt, y, x);
-        let r = self.c.t();
-        self.c.i(format!("{r} = select i1 {si}, {lt} {y}, {lt} {x}"));
-        r
+        self.c.escoge(lt, &si, y, x)
     }
 
     fn valor(&mut self, v: &Valor, dest: &TN) -> String {

@@ -45,6 +45,13 @@ impl Cuerpo {
         r
     }
 
+    /// `x` si se cumple `si`; si no, `y`.
+    pub fn escoge(&mut self, ty: &str, si: &str, x: &str, y: &str) -> String {
+        let r = self.t();
+        self.i(format!("{r} = select i1 {si}, {ty} {x}, {ty} {y}"));
+        r
+    }
+
     pub fn load(&mut self, ty: &str, p: &str) -> String {
         let r = self.t();
         self.i(format!("{r} = load {ty}, ptr {p}"));

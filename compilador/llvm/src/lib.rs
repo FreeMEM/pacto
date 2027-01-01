@@ -4,6 +4,7 @@
 //! desbordamiento se comprueba con `llvm.*.with.overflow` y cada índice con una comparación, antes de la operación.
 
 mod checks;
+mod cortos;
 mod cuerpo;
 mod externo;
 mod funcion;
