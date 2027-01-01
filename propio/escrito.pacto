@@ -12,21 +12,12 @@ fn fuerza(op: ref Text) -> U64 {
     match op {
         "or" => 1,
         "and" => 2,
-        "==" => 3,
-        "!=" => 3,
-        "<" => 3,
-        "<=" => 3,
-        ">" => 3,
-        ">=" => 3,
+        "==" | "!=" | "<" | "<=" | ">" | ">=" => 3,
         "|" => 4,
         "^" => 5,
         "&" => 6,
-        "<<" => 7,
-        ">>" => 7,
-        "+" => 8,
-        "-" => 8,
-        "+%" => 8,
-        "-%" => 8,
+        "<<" | ">>" => 7,
+        "+" | "-" | "+%" | "-%" => 8,
         _ => 9,
     }
 }
@@ -76,8 +67,7 @@ pub fn expresion(l: ref Leido, n: U32, fuera: U64) -> Text effects { alloc } {
             let como = suya(ref l, n);
             decimal.corto(ref como)
         },
-        Forma.Logico => suya(ref l, n),
-        Forma.Variable => suya(ref l, n),
+        Forma.Logico | Forma.Variable => suya(ref l, n),
         Forma.Texto => {
             let mut b: List[U8] = [34];
             for x in l.fichas[dato].texto.bytes() {

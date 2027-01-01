@@ -84,6 +84,7 @@ fn dice(t: ref Tipador, n: U32) -> Text effects { alloc } {
         Que.PatronTexto => f"es texto {t.c.l.fichas[d].texto.bytes()}",
         Que.PatronLogico => f"es logico {d}",
         Que.PatronVariante => f"es variante {d}",
+        Que.PatronVarios => "varios",
     }
 }
 
@@ -94,31 +95,17 @@ fn nodo(s: mut List[Text], t: ref Tipador, prof: U64, n: U32, es_bloque: Bool) e
     let su_sitio = sitio(ref t, t.nodos[n].ficha);
     let su_tipo = escribe(ref t, t.nodos[n].tipo);
     s.push(match que {
-        Que.Parte => f"{prof} {dice(ref t, n)}",
-        Que.Argumento => f"{prof} {dice(ref t, n)}",
-        Que.Brazo => f"{prof} {dice(ref t, n)}",
-        Que.Con => f"{prof} {dice(ref t, n)}",
-        Que.Abre => f"{prof} {dice(ref t, n)}",
-        Que.Toma => f"{prof} {dice(ref t, n)}",
-        Que.Let => f"{prof} {dice(ref t, n)}",
-        Que.Sale => f"{prof} {dice(ref t, n)}",
-        Que.Suelta => f"{prof} {dice(ref t, n)}",
-        Que.PatronComodin => f"{prof} {dice(ref t, n)}",
-        Que.PatronLiga => f"{prof} {dice(ref t, n)}",
-        Que.PatronEntero => f"{prof} {dice(ref t, n)}",
-        Que.PatronTexto => f"{prof} {dice(ref t, n)}",
-        Que.PatronLogico => f"{prof} {dice(ref t, n)}",
-        Que.PatronVariante => f"{prof} {dice(ref t, n)}",
-        Que.Asigna => f"{prof} {su_sitio} {dice(ref t, n)}",
-        Que.Devuelve => f"{prof} {su_sitio} {dice(ref t, n)}",
+        Que.Parte | Que.Argumento | Que.Brazo | Que.Con | Que.Abre | Que.Toma | Que.Let | Que.Sale | Que.Suelta
+        | Que.PatronComodin | Que.PatronLiga | Que.PatronEntero | Que.PatronTexto | Que.PatronLogico
+        | Que.PatronVariante | Que.PatronVarios => f"{prof} {dice(ref t, n)}",
+        Que.Asigna | Que.Devuelve => f"{prof} {su_sitio} {dice(ref t, n)}",
         _ => if es_bloque { f"{prof} bloque {su_tipo}" } else { f"{prof} {su_sitio} {su_tipo} {dice(ref t, n)}" },
     });
     for k in 0..t.nodos[n].cuantos {
         let en_bloque = match que {
             Que.Si => k > 0,
             Que.Mientras => k == 1,
-            Que.ParaRango => k == 2,
-            Que.ParRango => k == 2,
+            Que.ParaRango | Que.ParRango => k == 2,
             Que.ParaLista => k == 1,
             _ => false,
         };

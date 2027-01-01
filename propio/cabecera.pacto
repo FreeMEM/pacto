@@ -256,23 +256,19 @@ fn mira(m: mut Cabecera, escrito: ref Text, saltos: U64) -> Visto effects { allo
     }
     let tipo = match t {
         "void" => nuevo(mut m, De.Nada, 0, false),
-        "_Bool" => nuevo(mut m, De.Logico, 0, false),
-        "bool" => nuevo(mut m, De.Logico, 0, false),
+        "_Bool" | "bool" => nuevo(mut m, De.Logico, 0, false),
         "float" => nuevo(mut m, De.Decimal, 32, false),
         "double" => nuevo(mut m, De.Decimal, 64, false),
         // `char` tiene signo en x86-64 y no en ARM64: como puntero da igual, y suelto vale cualquiera.
-        "char" => nuevo(mut m, De.Entero, 8, true),
-        "signed char" => nuevo(mut m, De.Entero, 8, true),
+        "char" | "signed char" => nuevo(mut m, De.Entero, 8, true),
         "unsigned char" => nuevo(mut m, De.Entero, 8, false),
         "short" => nuevo(mut m, De.Entero, 16, true),
         "unsigned short" => nuevo(mut m, De.Entero, 16, false),
         "int" => nuevo(mut m, De.Entero, 32, true),
         "unsigned int" => nuevo(mut m, De.Entero, 32, false),
         // Linux de 64 bits: long son 64.
-        "long" => nuevo(mut m, De.Entero, 64, true),
-        "long long" => nuevo(mut m, De.Entero, 64, true),
-        "unsigned long" => nuevo(mut m, De.Entero, 64, false),
-        "unsigned long long" => nuevo(mut m, De.Entero, 64, false),
+        "long" | "long long" => nuevo(mut m, De.Entero, 64, true),
+        "unsigned long" | "unsigned long long" => nuevo(mut m, De.Entero, 64, false),
         _ => {
             if t.starts_with("enum ") {
                 nuevo(mut m, De.Enum, 0, false)
@@ -392,8 +388,7 @@ pub fn en_pacto(m: ref Cabecera, k: U64) -> Text effects { alloc } {
             let a = ref m.tipos[t.a];
             match a.de {
                 De.Entero => if a.bits == 8 { "CPtr[U8]" } else { f"CPtr[{en_pacto(ref m, t.a)}]" },
-                De.Decimal => f"CPtr[{en_pacto(ref m, t.a)}]",
-                De.Puntero => f"CPtr[{en_pacto(ref m, t.a)}]",
+                De.Decimal | De.Puntero => f"CPtr[{en_pacto(ref m, t.a)}]",
                 _ => "CPtr[()]",
             }
         },

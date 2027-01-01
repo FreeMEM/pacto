@@ -1,0 +1,93 @@
+module juntos level 1
+
+// Varios casos en uno, con '|': números, textos, variantes con y sin nada dentro, y unos dentro de otros.
+
+enum Forma {
+    Punto,
+    Raya(largo: U64),
+    Caja(ancho: U64, alto: U64),
+    Rotulo(que: Text, gordo: Bool),
+}
+
+fn dias(mes: I64) -> I64 {
+    match mes {
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        _ => 0,
+    }
+}
+
+fn lados(f: ref Forma) -> U64 {
+    match f {
+        Forma.Punto | Forma.Rotulo(_, _) => 0,
+        Forma.Raya(0 | 1) | Forma.Caja(0, _) | Forma.Caja(_, 0) => 1,
+        Forma.Raya(_) => 2,
+        Forma.Caja(ancho, alto) => if ancho == alto { 40 } else { 4 },
+    }
+}
+
+fn si_o_no(t: ref Text) -> Option[Bool] {
+    match t {
+        "sí" | "si" | "s" => Some(true),
+        "no" | "n" => Some(false),
+        "" | _ => None,
+    }
+}
+
+fn cubre(a: Option[Bool], b: Result[I64, Bool]) -> U64 {
+    let x: U64 = match a { Some(true | false) => 1, None => 0 };
+    let y: U64 = match b {
+        Ok(-1 | 0) | Err(true) => 10,
+        Ok(_) | Err(false) => 20,
+    };
+    x + y
+}
+
+/// Lo que no se liga se suelta: el rótulo es de aquí.
+fn hazlo(n: U64) -> Forma effects { alloc } {
+    match n {
+        0 => Forma.Punto,
+        1 => Forma.Raya(n),
+        2 => Forma.Rotulo("uno " + n.to_text(), true),
+        3 => Forma.Rotulo("otro " + n.to_text(), false),
+        _ => Forma.Caja(n, n * 2),
+    }
+}
+
+fn partes(n: U64) -> Option[List[Text]] effects { alloc } {
+    if n == 0 { None } else { Some(["a" + n.to_text(), "b"]) }
+}
+
+fn saca(f: Forma) -> Text {
+    let Forma.Rotulo(_, true) | Forma.Raya(1) = f else { return "no"; };
+    "sí"
+}
+
+fn main(c: Key[Console]) effects { console.print, alloc } {
+    for mes in 0..14 { c.print(f"{mes}: {dias(mes)}"); }
+    for n in 0..6 {
+        let f = hazlo(n);
+        c.print(lados(ref f));
+        // Sobre lo que devuelve una llamada: se saca, y lo de dentro se suelta.
+        let que = match hazlo(n) {
+            Forma.Rotulo("uno 2" | "nada", _) => "el primero",
+            Forma.Rotulo(_, false) | Forma.Punto => "de los otros",
+            Forma.Rotulo(t, _) => { c.print(t); "no llega" },
+            Forma.Raya(_) | Forma.Caja(_, _) => "sin letras",
+        };
+        c.print(que);
+        c.print(saca(hazlo(n)));
+        match partes(n) {
+            None | Some(_) => c.print("da igual"),
+        }
+    }
+    c.print(cubre(Some(false), Ok(-1)));
+    c.print(cubre(None, Ok(5)));
+    c.print(cubre(None, Err(true)));
+    for t in ["sí", "s", "no", "", "quizá"] {
+        c.print(match si_o_no(ref t) { Some(true) => "vale", Some(false) => "nada", None => "no se sabe" });
+    }
+    let x: U8 = 200;
+    c.print(match x { 100 | 200 => "redondo", _ => "suelto" });
+}

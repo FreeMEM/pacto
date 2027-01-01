@@ -247,6 +247,8 @@ pub enum TPatron {
     Liga(usize),
     Lit(Lit),
     Variante(usize, Vec<TPatron>),
+    /// Encaja si encaja alguno. Dentro no hay `Liga`.
+    Varios(Vec<TPatron>),
 }
 
 #[derive(Clone, Debug)]
@@ -1818,6 +1820,7 @@ impl<'p> Tipador<'p> {
             PatronK::Wild => TPatron::Comodin,
             PatronK::Bind(n) => TPatron::Liga(self.declarar(n, t.clone(), false, if copia { Clase::Propia } else { Clase::Vista }, p.pos)),
             PatronK::Lit(l) => TPatron::Lit(l.clone()),
+            PatronK::Varios(v) => TPatron::Varios(v.iter().map(|s| self.patron(s, t, copia)).collect()),
             PatronK::Variant { nombre, subs, .. } => {
                 let bt = self.base(t);
                 let (idx, campos) = match (&bt, nombre.as_str()) {

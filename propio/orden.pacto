@@ -210,19 +210,12 @@ fn pide(args: ref List[Text], en: ref Text, p: ref Key[Run]) -> Result[Pedido, T
             },
             "--target" => {
                 match suyo {
-                    "x86_64" => { destino = Destino.X86; },
-                    "x86-64" => { destino = Destino.X86; },
-                    "aarch64" => { destino = Destino.Arm; },
-                    "arm64" => { destino = Destino.Arm; },
-                    "wasm32-wasip1" => { destino = Destino.Wasm; },
-                    "wasm32" => { destino = Destino.Wasm; },
-                    "wasm" => { destino = Destino.Wasm; },
-                    "wasi" => { destino = Destino.Wasm; },
-                    "amigaos4" => { destino = Destino.Os4; },
-                    "os4" => { destino = Destino.Os4; },
+                    "x86_64" | "x86-64" => { destino = Destino.X86; },
+                    "aarch64" | "arm64" => { destino = Destino.Arm; },
+                    "wasm32-wasip1" | "wasm32" | "wasm" | "wasi" => { destino = Destino.Wasm; },
+                    "amigaos4" | "os4" => { destino = Destino.Os4; },
                     "morphos" => { destino = Destino.Mos; },
-                    "powerpc" => { destino = Destino.Ppc; },
-                    "ppc" => { destino = Destino.Ppc; },
+                    "powerpc" | "ppc" => { destino = Destino.Ppc; },
                     _ => {
                         return Err(
                             f"destino desconocido '{suyo}': usa x86_64, aarch64, wasm32-wasip1, amigaos4, morphos o powerpc",
@@ -576,8 +569,7 @@ fn main(
     match cual {
         "check" => check(ref args, ref en, ref out, ref leer),
         "resumen" => resume(ref args, ref en, ref out, ref leer),
-        "explica" => cuenta(ref args, ref en, ref out, ref leer),
-        "modelo" => cuenta(ref args, ref en, ref out, ref leer),
+        "explica" | "modelo" => cuenta(ref args, ref en, ref out, ref leer),
         "enlazar" => match enlazar.pide(ref args) {
             Some(q) => enlazar.enlaza(ref q, ref en, ref out, ref programas),
             None => {

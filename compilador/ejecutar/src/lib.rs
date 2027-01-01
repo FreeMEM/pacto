@@ -840,6 +840,7 @@ impl<'p> Interprete<'p> {
     fn encaja(p: &Patron, v: &Valor, binds: &mut Vec<(String, Valor)>) -> bool {
         match &p.k {
             PatronK::Wild => true,
+            PatronK::Varios(v2) => v2.iter().any(|s| Self::encaja(s, v, binds)),
             PatronK::Bind(n) => {
                 binds.retain(|(k, _)| k != n);
                 binds.push((n.clone(), v.clone()));

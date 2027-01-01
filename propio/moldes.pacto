@@ -247,8 +247,7 @@ pub fn suelta(g: mut Gen, k: U32) -> Bool effects { alloc } {
     if g.moldes[t].suelta != 0 { return g.moldes[t].suelta == 2; }
     let mut da = false;
     match g.moldes[t].de {
-        De.Texto => { da = true; },
-        De.Lista => { da = true; },
+        De.Texto | De.Lista => { da = true; },
         De.Puntero => { da = tipador.es_recurso(ref g.m.t, t); },
         De.Registro => {
             for x in campos(mut g, t) { if suelta(mut g, x) { da = true; } }
@@ -306,12 +305,9 @@ fn mide(g: mut Gen, k: U32) -> Medida effects { alloc } {
     if g.moldes[t].alinea != 0 { return Medida { ocupa: g.moldes[t].ocupa, alinea: g.moldes[t].alinea }; }
     let bytes = g.moldes[t].bits / 8;
     let da = match g.moldes[t].de {
-        De.Entero => Medida { ocupa: bytes, alinea: bytes },
-        De.Decimal => Medida { ocupa: bytes, alinea: bytes },
-        De.Logico => Medida { ocupa: 1, alinea: 1 },
-        De.Unidad => Medida { ocupa: 1, alinea: 1 },
-        De.Texto => Medida { ocupa: 24, alinea: 8 },
-        De.Lista => Medida { ocupa: 24, alinea: 8 },
+        De.Entero | De.Decimal => Medida { ocupa: bytes, alinea: bytes },
+        De.Logico | De.Unidad => Medida { ocupa: 1, alinea: 1 },
+        De.Texto | De.Lista => Medida { ocupa: 24, alinea: 8 },
         De.Llave => Medida { ocupa: 4, alinea: 4 },
         De.Puntero => Medida { ocupa: 8, alinea: 8 },
         De.Array => {
@@ -387,8 +383,7 @@ pub fn ty(g: mut Gen, k: U32) -> Text effects { alloc } {
         De.Decimal => if g.moldes[t].bits == 32 { "float" } else { "double" },
         De.Logico => "i1",
         De.Unidad => "i8",
-        De.Texto => "%vec",
-        De.Lista => "%vec",
+        De.Texto | De.Lista => "%vec",
         De.Llave => "i32",
         De.Puntero => "ptr",
         De.Array => {

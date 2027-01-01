@@ -914,6 +914,15 @@ impl<'p> B<'p> {
                     self.patron(sp, &sl, &st, no, copia, mueve);
                 }
             }
+            TPatron::Varios(v) => {
+                let si = self.nuevo_bloque();
+                for (k, sp) in v.iter().enumerate() {
+                    let otro = if k + 1 < v.len() { self.nuevo_bloque() } else { no };
+                    self.patron(sp, l, t, otro, copia, mueve);
+                    self.f.bloques[self.cur].fin = Fin::Salta(si);
+                    self.cur = if k + 1 < v.len() { otro } else { si };
+                }
+            }
         }
     }
 
@@ -942,7 +951,8 @@ impl<'p> B<'p> {
                     self.ambitos.last_mut().unwrap().push(*id);
                 }
             }
-            TPatron::Comodin | TPatron::Lit(_) => {
+            // De lo de `a | b` no se liga nada: se suelta entero.
+            TPatron::Comodin | TPatron::Lit(_) | TPatron::Varios(_) => {
                 if self.libera(t) {
                     self.emit(Instr::Libera(l.clone()));
                 }

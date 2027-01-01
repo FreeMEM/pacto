@@ -157,6 +157,7 @@ fn apply_discount(price: U64, discount: Percent) -> U64
 - **Sacar o irse.** `let Some(x) = valor else { return; };` saca lo que lleva una variante (de `Option`, `Result` o una enumeración) y sigue; si es otra, hace lo del `else`, que tiene que acabar en `return`, `break` o `continue` (E0001). Vale lo mismo que un `match` con el resto del bloque en su brazo: de lo que devuelve una llamada, `x` es de uno; de una variable, un préstamo. `let Some(mut x)` deja cambiarla.
 - **Bucles.** `for i in 0..n { }` recorre un rango sin incluir `n`; `for x in lista { }` la recorre sin consumirla; `while cond { }`. `break;` sale del bucle más cercano y `continue;` pasa a su vuelta siguiente; fuera de un bucle son un error (E0710). Entregar dentro algo de fuera es un error si después puede venir otra vuelta (E0504); con un `break` o un `return` detrás, no: `while true { if t.len() > 9 { return t; } … }`.
 - **match exhaustivo.** Debe cubrir todas las variantes, también las anidadas, o terminar en `_ =>`. Si falta alguna, el compilador dice cuál (E0601).
+- **Varios casos en uno.** `4 | 6 | 9 => 30`, o `Forma.Punto | Forma.Raya(0 | 1) => …`: encaja si encaja alguno, y vale también dentro de una variante y en `let … else`. Entre los `|` no se da nombre a nada (E0602): se pone `_`, o se escribe un caso para cada uno.
 - **Errores como valores.** `?` tras un `Result` u `Option` devuelve el error al que llamó; solo se usa en funciones que devuelven ese tipo, y con el mismo tipo de error (E0705).
 - **Comparaciones sin encadenar.** `a < b < c` no compila: se escribe `a < b and b < c`.
 - **Qué se ordena.** `<`, `<=`, `>` y `>=` valen entre números, `Bool`, textos y listas o `Array` de ellos, donde manda el primer elemento distinto; con lo demás es E0707. `==` y `!=` valen entre dos valores del mismo tipo.
@@ -480,6 +481,7 @@ error[E0201] 'print' sobre una llave Console usa el efecto 'console.print', que 
 | E0501–E0505 | Uso tras mover, entregar un préstamo, devolver un préstamo, mover dentro de un bucle, prestar con `mut` algo que también se lee o se recorre (o que tiene una vista viva), cambiar o entregar algo que otra parte de la misma expresión está mirando |
 | E0506–E0508 | Copia escondida (guardar una vista, o sacar algo de una lista o de un préstamo), vista de un temporal, región sin declarar |
 | E0601 | `match` incompleto |
+| E0602 | Un nombre entre los casos de `a \| b` |
 | E0701–E0711 | Número de argumentos, campos, tipo desconocido, `?` mal usado, falta el retorno, tipos incompatibles, desplazar tantos bits como tiene el tipo, cambiar el signo de un entero sin signo, `break` o `continue` fuera de un bucle, un tipo que se contiene a sí mismo |
 | E0801 | `main` mal formado |
 | E0901 | Tipo que no se puede saber (una lista vacía sin tipo, `Array.fill` donde nada dice cuántos elementos lleva), o dos que no se convierten sin copiar algo entero (`List[U8]` donde se pide `List[U64]`). Lo dice `check`, pero solo cuando ya no hay otros errores |
@@ -501,7 +503,7 @@ Códigos de salida de `pacto run`: 0 bien, 1 error al compilar o `main` devolvi�
 - **Medidas.** Líneas de 120 letras y sangría de 4 espacios. Un texto que no cabe se queda entero.
 - **Bloques.** Un bloque va en una línea si cabe, lleva una sola cosa y dentro no hay más de un bloque. Si se parte, se parten todos los de su `if`. El cuerpo de una función con contratos se parte siempre, y cada contrato va en su línea.
 - **Escaleras.** Un `if` con `else if` que solo da valores y no cabe salta delante de cada `else`.
-- **`match`.** En una línea si cabe y tiene uno o dos casos sin bloques; si no, un caso por línea.
+- **`match`.** En una línea si cabe y tiene uno o dos casos sin bloques; si no, un caso por línea. Los de `a | b` llenan la línea, y al saltar el `|` va delante.
 - **Tipos.** Los campos de un `type`, uno por línea. Las variantes de un `enum`, también, salvo que quepan y ninguna lleve nada.
 - **Listas.** Lo que no cabe entre paréntesis, corchetes o llaves va uno por línea, con coma detrás del último. Una lista de números o de textos llena las líneas. Si una llamada lleva un solo argumento y ese ya se parte por dentro, va pegado a su paréntesis.
 - **Cuentas.** La que no cabe salta delante de cada signo de los que menos unen.
@@ -639,7 +641,8 @@ primary    = INT | STRING | FSTRING | "true" | "false" | "(" ")" | "(" expr ")"
 if         = "if" expr block [ "else" ( if | block ) ] ;
 match      = "match" expr "{" arm { "," arm } [ "," ] "}" ;
 arm        = pattern "=>" expr ;
-pattern    = "_" | INT | "-" INT | STRING | "true" | "false" | IDENT
+pattern    = one { "|" one } ;
+one        = "_" | INT | "-" INT | STRING | "true" | "false" | IDENT
            | [ IDENT "." ] IDENT [ "(" pattern { "," pattern } ")" ] ;
 ```
 

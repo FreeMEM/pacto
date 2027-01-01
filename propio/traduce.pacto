@@ -152,6 +152,8 @@ pub enum Pide {
     Igual,
     /// La variante de nombre `a`.
     Variante,
+    /// Alguno de los de dentro.
+    Alguno,
 }
 
 pub type Patron {
@@ -1095,6 +1097,10 @@ fn patron(r: mut Traductor, n: U32) -> U32 effects { alloc } {
             let si = r.t.c.l.fichas[f].texto == "true";
             igual(mut r, mut p, valores.logico(si));
         },
+        Forma.PatronVarios => {
+            p.que = Pide.Alguno;
+            for k in 0..cuantos(ref r.t.c, n) { p.dentro.push(patron(mut r, hijo(ref r.t.c, n, k))); }
+        },
         _ => {},
     }
     r.da.patrones.push(p);
@@ -1247,12 +1253,7 @@ fn guarda_viejos(r: mut Traductor, n: U32) effects { alloc } {
         return;
     }
     let dentro = match f {
-        Forma.Bloque => false,
-        Forma.Si => false,
-        Forma.Segun => false,
-        Forma.Mientras => false,
-        Forma.Para => false,
-        Forma.Inseguro => false,
+        Forma.Bloque | Forma.Si | Forma.Segun | Forma.Mientras | Forma.Para | Forma.Inseguro => false,
         _ => true,
     };
     if dentro { for k in 0..cuantos(ref r.t.c, n) { guarda_viejos(mut r, hijo(ref r.t.c, n, k)); } }

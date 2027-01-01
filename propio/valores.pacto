@@ -231,8 +231,7 @@ pub fn saca(m: mut Monton, v: ref Valor) -> Option[Valor] { m.cosas[v.m].vals.po
 /// Una copia a fondo. Los textos no cambian nunca, y las llaves no se copian: siguen siendo los mismos.
 pub fn copia(m: mut Monton, v: ref Valor) -> Valor effects { alloc } {
     let con = match v.clase {
-        Clase.Lista => true,
-        Clase.Registro => true,
+        Clase.Lista | Clase.Registro => true,
         Clase.Variante => v.m != 0,
         _ => false,
     };
@@ -252,9 +251,7 @@ pub fn copia(m: mut Monton, v: ref Valor) -> Valor effects { alloc } {
 pub fn lleva_llave(m: ref Monton, v: ref Valor) -> Bool {
     match v.clase {
         Clase.Llave => true,
-        Clase.Lista => alguna_llave(ref m, v.m),
-        Clase.Registro => alguna_llave(ref m, v.m),
-        Clase.Variante => alguna_llave(ref m, v.m),
+        Clase.Lista | Clase.Registro | Clase.Variante => alguna_llave(ref m, v.m),
         _ => false,
     }
 }
@@ -476,9 +473,7 @@ pub fn marca(m: mut Monton, v: ref Valor) effects { alloc } {
 
 fn en_monton(v: ref Valor) -> Bool {
     match v.clase {
-        Clase.Texto => true,
-        Clase.Lista => true,
-        Clase.Registro => true,
+        Clase.Texto | Clase.Lista | Clase.Registro => true,
         Clase.Variante => v.m != 0,
         Clase.Direccion => v.uno == 1,
         _ => false,

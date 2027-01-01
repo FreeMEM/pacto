@@ -7,7 +7,19 @@ use pacto_sintaxis::ast::*;
 use pacto_sintaxis::{Arreglo, Pos};
 
 fn irrefutable(p: &Patron) -> bool {
-    matches!(p.k, PatronK::Wild | PatronK::Bind(_))
+    match &p.k {
+        PatronK::Wild | PatronK::Bind(_) => true,
+        PatronK::Varios(v) => v.iter().any(irrefutable),
+        _ => false,
+    }
+}
+
+/// Los patrones sueltos: los de `a | b`, uno a uno.
+fn sueltos<'p>(p: &'p Patron, da: &mut Vec<&'p Patron>) {
+    match &p.k {
+        PatronK::Varios(v) => v.iter().for_each(|s| sueltos(s, da)),
+        _ => da.push(p),
+    }
 }
 
 impl<'a> Comprobador<'a> {
@@ -33,8 +45,19 @@ impl<'a> Comprobador<'a> {
     }
 
     pub(crate) fn pattern(&mut self, p: &Patron, t: &T) {
+        self.patron(p, t, false);
+    }
+
+    /// `entre`: si es uno de los de `a | b`, o va dentro.
+    fn patron(&mut self, p: &Patron, t: &T, entre: bool) {
         match &p.k {
+            PatronK::Varios(v) => v.iter().for_each(|s| self.patron(s, t, true)),
             PatronK::Bind(n) => {
+                if entre {
+                    self.err_con("E0602", "nombre_entre_casos", format!("'{n}' no puede ir aquí: con '|' no se da nombre a lo que lleva cada caso"), p.pos,
+                                 vec![Arreglo::nuevo("usar_comodin", format!("pon '_' en lugar de '{n}'")),
+                                      Arreglo::nuevo("separar_casos", "escribe un caso para cada patrón")]);
+                }
                 let v = self.nueva_var(n, false, Modo::Own, t.clone());
                 self.declare(v);
             }
@@ -67,7 +90,7 @@ impl<'a> Comprobador<'a> {
                     self.patron_ajeno(&format!("la variante '{nombre}' es de {suyo}"), t, p.pos);
                 }
                 for (sp, ft) in subs.iter().zip(&fields) {
-                    self.pattern(sp, ft);
+                    self.patron(sp, ft, entre);
                 }
             }
             PatronK::Lit(l) => {
@@ -96,6 +119,9 @@ impl<'a> Comprobador<'a> {
 
     /// Los casos que faltan (vacío si el conjunto de patrones es exhaustivo).
     fn missing_cases(&self, pats: &[&Patron], prefix: &str) -> Vec<String> {
+        let mut uno_a_uno = Vec::new();
+        pats.iter().for_each(|p| sueltos(p, &mut uno_a_uno));
+        let pats = uno_a_uno;
         if pats.is_empty() || pats.iter().any(|p| irrefutable(p)) {
             return if pats.is_empty() { vec![format!("{prefix}_")] } else { vec![] };
         }

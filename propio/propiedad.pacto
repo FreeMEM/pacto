@@ -189,8 +189,7 @@ pub fn es_puntero(c: mut Comprobador, n: U32, t: U32) -> Bool effects { alloc } 
     let b = base_de(mut c, t);
     if b != 0 and tipos.nombre(ref c.t, b) == c.t.s.texto { return false; }
     match forma(ref c, n) {
-        Forma.Presta => true,
-        Forma.Llamada => true,
+        Forma.Presta | Forma.Llamada => true,
         Forma.Variable => {
             let x = nombre_de(mut c, n);
             match busca(ref c, x) { Some(v) => c.d.vars[v].puntero, None => false }
@@ -270,8 +269,7 @@ pub fn mira_si_cambia_hasta(c: mut Comprobador, v: U32, lugar: U32, f: U32, hay:
 pub fn lo_que_mira(c: mut Comprobador, n: U32) -> List[U32] effects { alloc } {
     match forma(ref c, n) {
         Forma.Variable => match desde_su_raiz(mut c, n) { Some(o) => o, None => [] },
-        Forma.Miembro => lo_que_mira(mut c, hijo(ref c, n, 0)),
-        Forma.Indice => lo_que_mira(mut c, hijo(ref c, n, 0)),
+        Forma.Miembro | Forma.Indice => lo_que_mira(mut c, hijo(ref c, n, 0)),
         Forma.Metodo => {
             if da_vista(ref c.l.fichas[c.l.arbol.nodos[n].dato].texto) {
                 lo_que_mira(mut c, hijo(ref c, n, 0))

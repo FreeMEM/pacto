@@ -43,10 +43,8 @@ pub fn efecto(tipo: ref Text, cual: Met) -> Text {
 /// Cómo se nombra una llave: de qué es y hasta dónde llega.
 pub fn etiqueta(k: ref Llave) -> Text effects { alloc } {
     let donde = match k.tipo {
-        "Console" => "",
-        "Clock" => "",
-        "Run" => match k.solo { Some(s) => ": " + s, None => "" },
-        "Listen" => match k.solo { Some(s) => ": " + s, None => "" },
+        "Console" | "Clock" => "",
+        "Run" | "Listen" => match k.solo { Some(s) => ": " + s, None => "" },
         _ => if k.raiz == "" { ": raíz" } else { f": {k.raiz}/" },
     };
     f"<llave {k.tipo}{donde}>"
@@ -248,8 +246,7 @@ pub fn usa(
         Met.LeeLinea => Ok(lee_linea(mut m, mut w)),
         Met.Ahora => Ok(valores.natural(reloj.now_ms())),
         Met.Restringe => restringe(mut m, ref k, ref ruta, ref leer),
-        Met.Lanza => Ok(lanza(mut m, mut n, ref k, ref a, ref w, ref programas)),
-        Met.LanzaCon => Ok(lanza(mut m, mut n, ref k, ref a, ref w, ref programas)),
+        Met.Lanza | Met.LanzaCon => Ok(lanza(mut m, mut n, ref k, ref a, ref w, ref programas)),
         Met.LeeTexto => {
             let suya = leer.restrict(k.raiz);
             Ok(match suya.read_text(ruta) {

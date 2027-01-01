@@ -444,6 +444,7 @@ impl Resolver<'_> {
                     self.patron(s);
                 }
             }
+            PatronK::Varios(v) => v.iter_mut().for_each(|s| self.patron(s)),
             PatronK::Wild | PatronK::Lit(_) => {}
         }
     }

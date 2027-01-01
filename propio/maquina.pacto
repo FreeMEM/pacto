@@ -314,11 +314,7 @@ fn compara(q: mut Maquina, i: ref Instr) effects { alloc } {
     let x = saca(mut q);
     let en_orden = x.clase == y.clase
         and match x.clase {
-            Clase.Entero => true,
-            Clase.Decimal => true,
-            Clase.Logico => true,
-            Clase.Texto => true,
-            Clase.Lista => true,
+            Clase.Entero | Clase.Decimal | Clase.Logico | Clase.Texto | Clase.Lista => true,
             _ => false,
         };
     if i.a > 1 and not en_orden {
@@ -351,8 +347,7 @@ fn cuenta(q: mut Maquina, i: ref Instr) effects { alloc } {
         and match x.clase {
             Clase.Entero => true,
             Clase.Decimal => i.a < 4,
-            Clase.Texto => i.a == 0,
-            Clase.Lista => i.a == 0,
+            Clase.Texto | Clase.Lista => i.a == 0,
             _ => false,
         };
     if not vale {
@@ -431,6 +426,13 @@ fn encaja(q: mut Maquina, p: U32, v: ref Valor) -> Bool {
             true
         },
         Pide.Igual => valores.igual(ref q.p.m, ref q.p.codigo.constantes[a], ref v),
+        Pide.Alguno => {
+            for k in 0..q.p.codigo.patrones[p].dentro.len() {
+                let suyo = q.p.codigo.patrones[p].dentro[k];
+                if encaja(mut q, suyo, ref v) { return true; }
+            }
+            false
+        },
         Pide.Variante => {
             if v.otro != a { return false; }
             for k in 0..q.p.codigo.patrones[p].dentro.len() {

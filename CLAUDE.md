@@ -74,6 +74,7 @@ bancos/medir.sh                          # Pacto contra C, C afinado y Rust; esc
 - `a[i] += x` (hecho): el sitio se calcula una vez, antes que `x`, y a un texto o una lista se les añade. El analizador lo escribe `a[i] = a[i] + x`, con las posiciones de lo escrito, y por ellas se reconoce (`es_a_medias` en `sintaxis/src/ast.rs`; en `propio/llano.pacto`, por ser el mismo nodo). `B::sitio` en `mir/src/bajar.rs`. Cada índice se mira en cuanto se calcula, también en los dos intérpretes. `oro/listas/sitio.pacto`.
 - `l[a..b]` (hecho), un trozo de una lista o de un `Array`, de lo que se copia sin reservar memoria: en el árbol es el método `[` (`TROZO` en `sintaxis/src/ast.rs`), que no se puede escribir, así que lo recorre todo lo que recorre métodos. En la MIR, `Check::Trozo` (R0004) y `m.trozo`. `oro/listas/trozo.pacto`.
 - `t.bytes()` y `l.utf8()` sin copiar (hecho), y `l[a..b]`: `mir/src/aprovechar.rs`, tras `demostrar`, mira qué hace cada paso con cada variable. Lo que solo se mira mientras el texto o la lista no cambian pasa a `Valor::Vista` (o `m.trozo_visto`), y si el texto o la lista ya no se usan más, `m.bytes_suyos` o `m.utf8_suyos` se quedan con su memoria. Ante la duda, se copia; dos campos distintos de lo mismo no se estorban. Programa en `oro/textos/bytes.pacto`.
+- `1 | 2 => …` (hecho): `PatronK::Varios`, en cualquier patrón, sin nombres dentro (E0602). En la MIR, un bloque por caso, y todos saltan al del cuerpo; con números, LLVM lo deja en una tabla. `propio/` lo usa. `oro/casos-juntos/` y `oro/casos-juntos-mal/`.
 - AddressSanitizer solo mira el código que sale de Pacto con `-mllvm -force-attribute=sanitize_address`; sin eso solo ve la memoria soltada dos veces o perdida. `sin_fallos_de_memoria`, en `pacto/tests/solo_rust.rs`, pasa así los programas de `oro/` con textos, listas y préstamos.
 - `f"hola {nombre}"` (hecho): el léxico lo parte en `ABRE_F`, trozos de texto, los tokens de cada expresión y `CIERRA_F`; el analizador lo convierte en sumas con el método `EN_TEXTO`, que no se puede escribir (un texto tal cual, lo demás como `to_text`). Programas en `oro/textos/` y `oro/textos-mal/`.
 - Opciones al arrancar (hecho): `main(args: List[Text], …)` (`Param::es_opciones`); `--root` y `--deny` solo valen delante, y tras `--` todo es del programa (`rt/src/arranque.rs`, y lo mismo en `pacto run`). Prueba en `pacto/tests/opciones.rs`.
@@ -138,7 +139,7 @@ Límites conocidos del compilador: el patio, un archivo; niveles 2 y 3 se compor
 
 ## Siguientes pasos posibles
 
-1. Patrones con `|` en `match` (`1 | 2 => …`).
+1. Compilar deprisa una función enorme: una de 320 `match` tarda 25 s en Rust y 3,5 s en Pacto, y crece mucho más que ella.
 2. Preparar el Show HN (el patio ya está en https://freemem.github.io/pacto/).
 3. Desarrollo visual en el estudio: crear funciones como fichas, arrastrar llaves, contratos como frases.
 4. Rasgos y genéricos de usuario, o pruebas por propiedades (nivel 2).

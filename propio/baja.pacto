@@ -133,13 +133,7 @@ fn tipo_de(b: ref Baja, x: U32) -> U32 { b.m.operandos[x].tipo }
 
 /// Si es un lugar, y no un número escrito.
 fn es_lugar(b: ref Baja, x: U32) -> Bool {
-    match b.m.operandos[x].es {
-        Es.Variable => true,
-        Es.Campo => true,
-        Es.Indice => true,
-        Es.Carga => true,
-        _ => false,
-    }
+    match b.m.operandos[x].es { Es.Variable | Es.Campo | Es.Indice | Es.Carga => true, _ => false }
 }
 
 /// Si es una variable entera, no una parte.
@@ -509,8 +503,7 @@ fn operando(b: mut Baja, n: U32) -> U32 effects { alloc } {
             let y = operando(mut b, hijo(ref b, n, 1));
             guarda(mut b, k, paso(Hace.Junta, 0, 0, 0), [vale(x), vale(y)])
         },
-        Que.Campo => lee_parte(mut b, n),
-        Que.Indice => lee_parte(mut b, n),
+        Que.Campo | Que.Indice => lee_parte(mut b, n),
         Que.Copia => {
             let l = lugar(mut b, hijo(ref b, n, 0));
             copia(mut b, l, k)
@@ -852,6 +845,15 @@ fn patron(b: mut Baja, n: U32, x: U32, k: U32, no: U32, copia_lo_ligado: Bool, s
                 patron(mut b, hijo(ref b, n, j), dentro, tipo_de(ref b, dentro), no, copia_lo_ligado, saca);
             }
         },
+        Que.PatronVarios => {
+            let bien = bloque_nuevo(mut b);
+            let hay = cuantos(ref b, n);
+            for j in 0..hay {
+                let otro = if j + 1 < hay { bloque_nuevo(mut b) } else { no };
+                patron(mut b, hijo(ref b, n, j), x, k, otro, copia_lo_ligado, saca);
+                salta(mut b, bien, if j + 1 < hay { otro } else { bien });
+            }
+        },
         _ => {
             let suyo = base_de(mut b, k);
             let texto = b.m.t.c.t.b.texto;
@@ -887,6 +889,7 @@ fn saca_lo_ligado(b: mut Baja, n: U32, x: U32, k: U32) effects { alloc } {
                 saca_lo_ligado(mut b, hijo(ref b, n, j), dentro, tipo_de(ref b, dentro));
             }
         },
+        // De lo de `a | b` no se liga nada: se suelta entero.
         _ => if suelta(mut b, k) { escribe(mut b, x, paso(Hace.Suelta, 0, 0, 0), []); },
     }
 }
@@ -1051,8 +1054,7 @@ fn metodo(b: mut Baja, n: U32) -> U32 effects { alloc } {
             mira(mut b, paso(Hace.MiraAEntero, 0, 0, f), [vale(x)]);
             guarda(mut b, i64, paso(Hace.AEntero, 0, 0, 0), [vale(x)])
         },
-        "sqrt" => de_decimal(mut b, n),
-        "abs" => de_decimal(mut b, n),
+        "sqrt" | "abs" => de_decimal(mut b, n),
         "push" => {
             let l = lugar(mut b, de);
             let x = toma(mut b, hijo(ref b, n, 1));
@@ -1068,8 +1070,7 @@ fn metodo(b: mut Baja, n: U32) -> U32 effects { alloc } {
             guarda(mut b, k, paso(Hace.Metodo, 0, trozo, f), [vale(l), vale(desde), vale(hasta)])
         },
         "is_some" => es_la(mut b, de, 1),
-        "is_none" => es_la(mut b, de, 0),
-        "is_ok" => es_la(mut b, de, 0),
+        "is_none" | "is_ok" => es_la(mut b, de, 0),
         "is_err" => es_la(mut b, de, 1),
         "unwrap_or" => saca_o(mut b, n),
         "get" => dame(mut b, n),
