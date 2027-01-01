@@ -1,0 +1,52 @@
+--- stdout
+--- stderr
+error[E0201] 'join' usa el efecto 'alloc', que 'sin_permiso' no declara
+  --> compilador/oro/textos-mal/e0707_unir.pacto:4:58 (en sin_permiso)
+   | fn sin_permiso(l: ref List[Text], t: ref Text) -> U64 { l.join(",").byte_len() + t.to_lower().byte_len() }
+   |                                                          ^
+  arreglo: añade 'alloc' a effects {...} de 'sin_permiso'
+  arreglo: quita la llamada
+error[E0201] 'to_lower' usa el efecto 'alloc', que 'sin_permiso' no declara
+  --> compilador/oro/textos-mal/e0707_unir.pacto:4:83 (en sin_permiso)
+   | fn sin_permiso(l: ref List[Text], t: ref Text) -> U64 { l.join(",").byte_len() + t.to_lower().byte_len() }
+   |                                                                                   ^
+  arreglo: añade 'alloc' a effects {...} de 'sin_permiso'
+  arreglo: quita la llamada
+error[E0707] 'join' es de List[Text] y esto es List[U8]
+  --> compilador/oro/textos-mal/e0707_unir.pacto:8:16 (en main)
+   |     out.print(n.join(","));
+   |                ^
+error[E0707] lo que va entre cada dos: se esperaba Text y llega un número entero
+  --> compilador/oro/textos-mal/e0707_unir.pacto:9:26 (en main)
+   |     out.print(["a"].join(1));
+   |                          ^
+error[E0701] 'join' recibe 1 argumento(s)
+  --> compilador/oro/textos-mal/e0707_unir.pacto:10:20 (en main)
+   |     out.print(["a"].join());
+   |                    ^
+error[E0707] Text no tiene el método 'join'
+  --> compilador/oro/textos-mal/e0707_unir.pacto:11:18 (en main)
+   |     out.print("a".join(","));
+   |                  ^
+error[E0707] el final: se esperaba Text y llega un número entero
+  --> compilador/oro/textos-mal/e0707_unir.pacto:12:29 (en main)
+   |     out.print("a".ends_with(1));
+   |                             ^
+error[E0701] 'ends_with' recibe 1 argumento(s)
+  --> compilador/oro/textos-mal/e0707_unir.pacto:13:18 (en main)
+   |     out.print("a".ends_with());
+   |                  ^
+error[E0707] List[U8] no tiene el método 'ends_with'
+  --> compilador/oro/textos-mal/e0707_unir.pacto:14:16 (en main)
+   |     out.print(n.ends_with("a"));
+   |                ^
+error[E0707] List[U8] no tiene el método 'to_lower'
+  --> compilador/oro/textos-mal/e0707_unir.pacto:15:16 (en main)
+   |     out.print(n.to_lower());
+   |                ^
+error[E0701] 'to_lower' recibe 0 argumento(s)
+  --> compilador/oro/textos-mal/e0707_unir.pacto:16:18 (en main)
+   |     out.print("a".to_lower(1));
+   |                  ^
+--- código
+1

@@ -2104,10 +2104,10 @@ fn usa_llave(c: mut Comprobador, n: U32, b: U32, m: ref Text) -> U32 effects { a
 /// Cuántos argumentos lleva un método de un valor.
 fn aridad(m: ref Text) -> Option[U64] {
     match m {
-        "push" | "get" | "contains" | "split" | "starts_with" | "unwrap_or" => Some(1),
-        "len" | "is_empty" | "pop" | "take" | "lines" | "trim" | "to_upper" | "parse_int" | "parse_float" | "to_text"
-        | "copy" | "{}" | "byte_len" | "bytes" | "utf8" | "con_cero" | "es_nulo" | "is_some" | "is_none" | "is_ok"
-        | "is_err" | "to_f64" | "to_f32" | "to_i64" | "sqrt" | "abs" => Some(0),
+        "push" | "get" | "contains" | "split" | "starts_with" | "ends_with" | "join" | "unwrap_or" => Some(1),
+        "len" | "is_empty" | "pop" | "take" | "lines" | "trim" | "to_upper" | "to_lower" | "parse_int" | "parse_float"
+        | "to_text" | "copy" | "{}" | "byte_len" | "bytes" | "utf8" | "con_cero" | "es_nulo" | "is_some" | "is_none"
+        | "is_ok" | "is_err" | "to_f64" | "to_f32" | "to_i64" | "sqrt" | "abs" => Some(0),
         _ => None,
     }
 }
@@ -2118,7 +2118,7 @@ fn lo_tiene(c: ref Comprobador, m: ref Text, n: U32) -> Bool {
     let text = n == c.t.s.texto;
     match m {
         "len" | "is_empty" => lista or text or n == c.t.s.array,
-        "push" | "pop" | "get" | "utf8" => lista,
+        "push" | "pop" | "get" | "utf8" | "join" => lista,
         "contains" => lista or text,
         "take" | "is_some" | "is_none" | "unwrap_or" => n == c.t.s.opcion,
         "is_ok" | "is_err" => n == c.t.s.resultado,
@@ -2235,7 +2235,7 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     let reserva = if m == "copy" {
         not cabe_en_la_pila(mut c, r, mut dentro)
     } else {
-        ["push", "lines", "split", "to_upper", "to_text", "con_cero", "bytes", "utf8"].contains(m)
+        ["push", "lines", "split", "to_upper", "to_lower", "join", "to_text", "con_cero", "bytes", "utf8"].contains(m)
     };
     if reserva { pide_efecto(mut c, ref "alloc", f, f"'{m}'"); }
     let Some(lleva) = aridad(ref m) else {
@@ -2249,12 +2249,13 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     if b != 0 and not lo_tiene(ref c, ref m, tipos.nombre(ref c.t, b)) {
         mal(mut c, "E0707", f"{tipos.escribe(ref c.t, b)} no tiene el método '{m}'", f);
     }
-    if m == "utf8" and b != 0 and tipos.nombre(ref c.t, b) == c.t.s.lista {
+    if (m == "utf8" or m == "join") and b != 0 and tipos.nombre(ref c.t, b) == c.t.s.lista {
         let lista = c.t.s.lista;
-        let u8 = c.t.b.u8;
-        let bytes = uno(mut c, lista, u8);
-        if not vale_por(mut c, bytes, b) {
-            mal(mut c, "E0707", f"'utf8' es de List[U8] y esto es {tipos.escribe(ref c.t, r)}", f);
+        let de = if m == "utf8" { c.t.b.u8 } else { c.t.b.texto };
+        let suya = uno(mut c, lista, de);
+        if not vale_por(mut c, suya, b) {
+            let cual = tipos.escribe(ref c.t, suya);
+            mal(mut c, "E0707", f"'{m}' es de {cual} y esto es {tipos.escribe(ref c.t, b)}", f);
         }
     }
     if hay != lleva { mal(mut c, "E0701", f"'{m}' recibe {lleva} argumento(s)", f); }
@@ -2301,7 +2302,7 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         let suyo = match m {
             "push" => el,
             "contains" => if es_texto { text } else { el },
-            "split" | "starts_with" => text,
+            "split" | "starts_with" | "ends_with" | "join" => text,
             "get" => c.t.b.u64,
             "unwrap_or" => el,
             _ => 0,
@@ -2311,6 +2312,8 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
             "contains" => "lo que se busca",
             "split" => "lo que separa",
             "starts_with" => "el principio",
+            "ends_with" => "el final",
+            "join" => "lo que va entre cada dos",
             "get" => "el índice",
             _ => "lo que vale si no hay",
         };
@@ -2344,7 +2347,7 @@ fn lo_que_da(c: mut Comprobador, m: ref Text, r: U32, primero: U32) -> U32 effec
             uno(mut c, opcion, el)
         },
         "split" | "lines" => uno(mut c, lista, text),
-        "trim" | "to_upper" | "to_text" | "{}" => text,
+        "trim" | "to_upper" | "to_lower" | "join" | "to_text" | "{}" => text,
         "copy" | "take" => r,
         "parse_int" => uno(mut c, opcion, i64),
         "parse_float" => uno(mut c, opcion, f64),

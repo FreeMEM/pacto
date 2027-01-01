@@ -173,15 +173,6 @@ fn hoja(c: mut Cursor) -> Hoja effects { alloc } {
 
 // --- los tipos ---
 
-/// Si acaba así.
-fn acaba(t: ref Text, en: ref Text) -> Bool effects { alloc } {
-    let b = t.bytes();
-    let f = en.bytes();
-    if b.len() < f.len() { return false; }
-    for k in 0..f.len() { if b[b.len() - f.len() + k] != f[k] { return false; } }
-    true
-}
-
 /// Sin los últimos `n` bytes.
 fn sin_final(t: ref Text, n: U64) -> Text effects { alloc } {
     let b = t.bytes();
@@ -222,7 +213,7 @@ fn mira(m: mut Cabecera, escrito: ref Text, saltos: U64) -> Visto effects { allo
     let mut t = escrito.trim().copy();
     let mut fijo = false;
     // Una función o un vector como argumento son un puntero.
-    if t.contains("(*") or t.contains("(^") or acaba(ref t, ref "]") or acaba(ref t, ref ")") {
+    if t.contains("(*") or t.contains("(^") or t.ends_with("]") or t.ends_with(")") {
         let a = otro(mut m, t);
         return Visto { tipo: puntero(mut m, a, false), fijo: false };
     }
@@ -230,16 +221,16 @@ fn mira(m: mut Cabecera, escrito: ref Text, saltos: U64) -> Visto effects { allo
     while sigue {
         sigue = false;
         for q in ["const", "volatile", "restrict", "__restrict"] {
-            if acaba(ref t, ref q) {
+            if t.ends_with(q) {
                 let r = sin_final(ref t, q.byte_len());
-                if acaba(ref r, ref "*") or acaba(ref r, ref " ") {
+                if r.ends_with("*") or r.ends_with(" ") {
                     if q == "const" { fijo = true; }
                     t = r.trim().copy();
                     sigue = true;
                 }
             }
             // En `const char *`, lo fijo es el `char`: lo mira la llamada de dentro.
-            if t.starts_with(q) and not (q == "const" and acaba(ref t, ref "*")) {
+            if t.starts_with(q) and not (q == "const" and t.ends_with("*")) {
                 let r = sin_principio(ref t, q.byte_len());
                 if r.starts_with(" ") {
                     if q == "const" { fijo = true; }
@@ -249,7 +240,7 @@ fn mira(m: mut Cabecera, escrito: ref Text, saltos: U64) -> Visto effects { allo
             }
         }
     }
-    if acaba(ref t, ref "*") {
+    if t.ends_with("*") {
         let suyo = sin_final(ref t, 1);
         let a = mira(mut m, ref suyo, saltos);
         return Visto { tipo: puntero(mut m, a.tipo, a.fijo), fijo: fijo };

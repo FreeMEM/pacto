@@ -1019,15 +1019,24 @@ fn metodo(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { all
                 ayudantes.contiene(mut g, mut x.c, ref d, ref e, moldes.arg(ref g, t, 0))
             }
         },
-        "starts_with" => {
+        "starts_with" | "ends_with" => {
             let d = apunta(mut g, mut x, o);
             let e = apunta(mut g, mut x, otro);
-            let r = da(mut x.c, f"call i32 @pacto_texto_starts_with(ptr {d}, ptr {e})");
+            let r = da(mut x.c, f"call i32 @pacto_texto_{como}(ptr {d}, ptr {e})");
             da(mut x.c, f"icmp ne i32 {r}, 0")
         },
         "trim" => {
             let d = apunta(mut g, mut x, o);
             por_salida(mut x, ref "pacto_texto_trim", f"ptr {d}")
+        },
+        "join" => {
+            let d = apunta(mut g, mut x, o);
+            let e = apunta(mut g, mut x, otro);
+            por_salida(mut x, ref "pacto_texto_join", f"ptr {d}, ptr {e}")
+        },
+        "to_lower" => {
+            let d = apunta(mut g, mut x, o);
+            por_salida(mut x, ref "pacto_texto_lower", f"ptr {d}")
         },
         "to_upper" => {
             let d = apunta(mut g, mut x, o);

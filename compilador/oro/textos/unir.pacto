@@ -1,0 +1,36 @@
+module oro.textos.unir level 1
+
+// `join`, `ends_with` y `to_lower`. Y que `split` y `join` se deshacen el uno al otro.
+type Nombre = Text where value.byte_len() < 20
+
+fn rehace(t: ref Text, por: ref Text) -> Bool effects { alloc } { t.split(por).join(por) == t }
+
+fn main(out: Key[Console]) effects { alloc, console.print } {
+    let l = ["uno", "dos", "", "ñandú"];
+    out.print(l.join(", "));
+    out.print(l.join(""));
+    out.print(["solo"].join(", "));
+    let nada: List[Text] = [];
+    out.print(f"[{nada.join(", ")}] [{["", ""].join("")}] [{["", "", ""].join("·")}]");
+    // La lista y sus textos siguen siendo de quien eran.
+    out.print(l.len());
+    let t = "  a=1; b = 2 ;c=3  ";
+    let trozos = t.trim().split(";");
+    out.print(trozos.join("|"));
+    let mut limpios: List[Text] = [];
+    for x in trozos { limpios.push(x.trim().copy()); }
+    out.print(limpios.join(" & ").to_upper().to_lower());
+    let nombres: List[Nombre] = ["Ana", "Íñigo"];
+    out.print(nombres.join(" y ").to_lower());
+    out.print("ΟΔΟΣ ÁÉÍ İ".to_lower());
+    let f = "música/tema.MOD";
+    out.print(f"{f.ends_with(".MOD")} {f.ends_with(".mod")} {f.to_lower().ends_with(".mod")}");
+    out.print(f"{f.ends_with("")} {"".ends_with("")} {"".ends_with("a")} {"ñ".ends_with("ñ")} {"a".ends_with("ba")}");
+    out.print(
+        f"{rehace(ref t, ref ";")} {rehace(ref t, ref " ")} {rehace(ref "", ref ",")} {rehace(ref ",,", ref ",")}",
+    );
+    let mut largo: List[Text] = [];
+    for i in 0..1000 { largo.push(i.to_text()); }
+    let todo = largo.join(",");
+    out.print(f"{todo.byte_len()} {todo.ends_with("998,999")} {todo.split(",").len()}");
+}
