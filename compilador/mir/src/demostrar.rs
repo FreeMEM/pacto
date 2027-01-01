@@ -547,7 +547,7 @@ fn usos(ins: &Instr) -> (HashSet<LocalId>, Option<LocalId>) {
                     }
                 }
                 Valor::Copia(l) | Valor::Direccion(l) | Valor::Etiqueta(l) | Valor::Vista(l) => usa_lugar(l, &mut r),
-                Valor::Texto(_) | Valor::Fija(_) => {}
+                Valor::Texto(_) | Valor::Fija(_) | Valor::ListaFija(..) => {}
             }
         }
         Instr::Bandera(x, _) | Instr::LiberaSi(x) => {

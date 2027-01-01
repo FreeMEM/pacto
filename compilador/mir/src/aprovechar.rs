@@ -1,12 +1,13 @@
-//! Quita las copias que nadie nota: las de pasar de un texto a sus bytes y al revés, y las de sacar un trozo de una lista.
-//! Lo que hace el programa no cambia.
+//! Quita las copias que nadie nota, las de pasar de un texto a sus bytes y al revés y las de sacar un trozo de una lista, y
+//! la memoria de las listas escritas que no cambian. Lo que hace el programa no cambia.
 //!
 //! - `t.bytes()` que solo se mira, mientras `t` no cambia: los bytes de `t`, sin copiarlos (`Valor::Vista`).
 //! - `l[a..b]` que solo se mira, mientras `l` no cambia: lo mismo (`m.trozo_visto`).
 //! - `t.bytes()` y `l.utf8()` cuando `t` o `l` ya no se usan más: su memoria, sin copiarla (`m.bytes_suyos` y
 //!   `m.utf8_suyos`, que copian si no es suya: un literal o un trozo de otro texto).
+//! - `[1, 2, 3]` y `["a", "b"]` que solo se miran: una tabla del programa, sin reservar memoria (`Valor::ListaFija`).
 //!
-//! Ante la duda, se copia. Se hace igual en `propio/aprovecha.pacto`.
+//! Ante la duda, se copia o se reserva. Se hace igual en `propio/aprovecha.pacto`.
 
 use crate::*;
 
@@ -137,7 +138,7 @@ impl<'a> Apunta<'a> {
                 self.mira(b);
             }
             Valor::No(o) | Valor::NegF(o, _) | Valor::Conv(o, ..) | Valor::Recorta(o, ..) | Valor::AFlot(o, _) | Valor::AEntero(o) | Valor::Mostrar(o) => self.mira(o),
-            Valor::Texto(_) | Valor::Fija(_) => {}
+            Valor::Texto(_) | Valor::Fija(_) | Valor::ListaFija(..) => {}
             Valor::Llama(n, a) => {
                 let presta = self.prog.funciones.iter().any(|t| t.nombre == *n && t.ret_prestado);
                 self.args(a, if presta { Trato::Presta } else { Trato::Mira });
@@ -281,11 +282,77 @@ fn llaman<'f>(f: &'f FuncionMir, metodos: &[&str]) -> Vec<(Punto, LocalId, &'f L
     da
 }
 
-/// Quita las copias de una función.
-fn funcion(prog: &TPrograma, f: &mut FuncionMir) {
-    if llaman(f, &["m.bytes", "m.utf8", "m.trozo"]).is_empty() {
+/// Lo que vale un elemento de una lista escrita en el paso `p`, si es siempre lo mismo. Un texto está en una variable, que se
+/// apunta en `textos`: solo se le da valor una vez y se entrega a la lista.
+fn fijo(f: &FuncionMir, usos: &[Vec<Uso>], p: Punto, o: &Op, textos: &mut Vec<LocalId>) -> Option<Fijo> {
+    match o {
+        Op::Const(Const::Int(v, _)) => Some(Fijo::Int(*v)),
+        Op::Const(Const::Float(x, _)) => Some(Fijo::Float(*x)),
+        Op::Const(Const::Bool(b)) => Some(Fijo::Bool(*b)),
+        Op::Lugar(l) if l.proy.is_empty() => {
+            let mut suyos = usos[l.local].iter().filter(|u| u.trato != Trato::Suelta && u.en != p);
+            let (Some(u), None) = (suyos.next(), suyos.next()) else { return None };
+            let Some(Instr::Asigna(_, Valor::Texto(s))) = f.bloques[u.en.0].instr.get(u.en.1) else { return None };
+            textos.push(l.local);
+            Some(Fijo::Texto(s.clone()))
+        }
+        _ => None,
+    }
+}
+
+/// Las variables que solo llevan listas de los pasos `listas`: nadie las cambia ni las entrega, salvo enteras a otra de ellas.
+fn llevan_fijas(prog: &TPrograma, f: &FuncionMir, usos: &[Vec<Uso>], listas: &[Punto]) -> Vec<bool> {
+    let mut son: Vec<bool> = f.locales.iter().enumerate().map(|(s, l)| s >= f.n_params && l.clase == ClaseMir::Valor && matches!(prog.base(&l.ty), TN::List(_))).collect();
+    loop {
+        let pasa = |p: Punto| match f.bloques[p.0].instr.get(p.1) {
+            Some(Instr::Asigna(x, Valor::Usa(Op::Lugar(l)))) => x.proy.is_empty() && l.proy.is_empty() && son[x.local] && son[l.local],
+            _ => false,
+        };
+        let vale = |u: &Uso| match u.trato {
+            Trato::Nueva => listas.contains(&u.en) || pasa(u.en),
+            Trato::Cambia => pasa(u.en),
+            Trato::Suelta | Trato::Mira | Trato::Presta => true,
+        };
+        let fuera: Vec<LocalId> = (0..son.len()).filter(|s| son[*s] && !usos[*s].iter().all(vale)).collect();
+        if fuera.is_empty() {
+            return son;
+        }
+        fuera.into_iter().for_each(|s| son[s] = false);
+    }
+}
+
+/// Pone en el programa las listas escritas que solo se miran, y apunta en `ajenas` las variables que las llevan y las de sus
+/// textos.
+fn listas_fijas(prog: &TPrograma, f: &mut FuncionMir, ajenas: &mut [bool]) {
+    let hay = |ins: &Instr| matches!(ins, Instr::Asigna(_, Valor::Lista(_, v)) if !v.is_empty());
+    if !f.bloques.iter().any(|b| b.instr.iter().any(hay)) {
         return;
     }
+    let u = usos(prog, f);
+    let mut listas = vec![];
+    for (b, bloque) in f.bloques.iter().enumerate() {
+        for (i, ins) in bloque.instr.iter().enumerate() {
+            let Instr::Asigna(t, Valor::Lista(el, v)) = ins else { continue };
+            let mut textos = vec![];
+            if let Some(son) = v.iter().map(|o| fijo(f, &u, (b, i), o, &mut textos)).collect::<Option<Vec<_>>>() {
+                listas.push(((b, i), t.local, Valor::ListaFija(el.clone(), son), textos));
+            }
+        }
+    }
+    let son = llevan_fijas(prog, f, &u, &listas.iter().map(|l| l.0).collect::<Vec<_>>());
+    for ((b, i), t, nueva, textos) in listas {
+        if let Instr::Asigna(_, v) = &mut f.bloques[b].instr[i]
+            && son[t]
+        {
+            *v = nueva;
+            textos.into_iter().for_each(|s| ajenas[s] = true);
+        }
+    }
+    son.into_iter().enumerate().filter(|s| s.1).for_each(|s| ajenas[s.0] = true);
+}
+
+/// Quita las copias y las reservas de una función.
+fn funcion(prog: &TPrograma, f: &mut FuncionMir) {
     let mut ajenas = vec![false; f.locales.len()];
     // De una en una y de atrás adelante: si de una lista ya se presta un trozo, eso cuenta al mirar si ella se presta.
     let todos: Vec<_> = llaman(f, &["m.bytes", "m.trozo"]).into_iter().map(|(p, t, l)| (p, t, l.clone())).collect();
@@ -306,11 +373,17 @@ fn funcion(prog: &TPrograma, f: &mut FuncionMir) {
             }
         }
     }
-    // Lo prestado no se suelta: su marca no se pone nunca.
-    for ins in f.bloques.iter_mut().flat_map(|b| &mut b.instr) {
-        if let Instr::Bandera(x, tiene) = ins {
-            *tiene &= !ajenas[*x];
-        }
+    listas_fijas(prog, f, &mut ajenas);
+    // Lo que no es suyo no se suelta, y los textos que ya están en una tabla no hacen falta.
+    for b in &mut f.bloques {
+        b.instr.retain(|ins| match ins {
+            Instr::Bandera(x, _) | Instr::LiberaSi(x) => !ajenas[*x],
+            Instr::Asigna(l, Valor::Texto(_)) => !ajenas[l.local],
+            _ => true,
+        });
+    }
+    if llaman(f, &["m.bytes", "m.utf8"]).is_empty() {
+        return;
     }
     let u = usos(prog, f);
     let suyos: Vec<Punto> = llaman(f, &["m.bytes", "m.utf8"]).into_iter().filter(|(p, _, l)| ya_no_se_usa(f, &u, *p, l.local)).map(|x| x.0).collect();
@@ -321,7 +394,7 @@ fn funcion(prog: &TPrograma, f: &mut FuncionMir) {
     }
 }
 
-/// Quita de un programa las copias que nadie nota.
+/// Quita de un programa las copias que nadie nota y la memoria de las listas que no cambian.
 pub fn aprovechar(m: &mut Mir) {
     for f in &mut m.funciones {
         funcion(&m.prog, f);

@@ -12,7 +12,7 @@ pub mod trozos;
 
 use cuerpo::Cuerpo;
 use pacto_comprobar::tipos::{LLAMADAS, LLAMADAS_EN_WASM};
-use pacto_mir::{Mir, TN};
+use pacto_mir::{Fijo, Mir, TN};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,18 +120,14 @@ impl<'m> Gen<'m> {
         format!("@t.{i}")
     }
 
-    /// Una `List` constante: su cabecera, `@l.N`, con `cap` 0, como la de un texto escrito. Da dónde están sus elementos y cuántos son.
-    pub fn fija(&mut self, k: usize) -> (String, usize) {
-        use pacto_comprobar::tipado::Fijo;
-        let prog = self.prog;
-        let f = &prog.fijas[k];
-        let n = f.son.len();
-        if let Some(t) = self.fijas.get(&k) {
-            return (t.clone(), n);
+    /// Lo que lleva una lista que no cambia, en el programa: dónde está.
+    pub fn tabla_de(&mut self, el: &TN, son: &[Fijo]) -> String {
+        if son.is_empty() {
+            return "null".into();
         }
-        let et = self.ty(&f.elemento);
-        let entero = self.entero(&f.elemento);
-        let son: Vec<String> = f.son.iter().map(|x| match x {
+        let et = self.ty(el);
+        let entero = self.entero(el);
+        let suyos: Vec<String> = son.iter().map(|x| match x {
             Fijo::Int(v) => Gen::constante(*v, entero.expect("un entero")),
             Fijo::Float(x) => format!("0x{:016X}", x.to_bits()),
             Fijo::Bool(b) => b.to_string(),
@@ -141,7 +137,18 @@ impl<'m> Gen<'m> {
                 format!("{{ ptr {p}, i64 {l}, i64 0 }}")
             }
         }).collect();
-        let t = if n == 0 { "null".into() } else { self.tabla(format!("[{n} x {et}] [{et} {}]", son.join(&format!(", {et} ")))) };
+        self.tabla(format!("[{} x {et}] [{et} {}]", suyos.len(), suyos.join(&format!(", {et} "))))
+    }
+
+    /// Una `List` constante: su cabecera, `@l.N`, con `cap` 0, como la de un texto escrito. Da dónde están sus elementos y cuántos son.
+    pub fn fija(&mut self, k: usize) -> (String, usize) {
+        let prog = self.prog;
+        let f = &prog.fijas[k];
+        let n = f.son.len();
+        if let Some(t) = self.fijas.get(&k) {
+            return (t.clone(), n);
+        }
+        let t = self.tabla_de(&f.elemento, &f.son);
         self.globales += &format!("@l.{k} = private unnamed_addr constant %vec {{ ptr {t}, i64 {n}, i64 0 }}\n");
         self.fijas.insert(k, t.clone());
         (t, n)

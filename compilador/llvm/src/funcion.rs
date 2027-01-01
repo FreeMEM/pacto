@@ -480,6 +480,7 @@ impl F<'_, '_> {
                 r
             }
             Valor::Relleno(_) => unreachable!("el relleno se escribe en su sitio"),
+            Valor::ListaFija(el, v) => format!("{{ ptr {}, i64 {}, i64 0 }}", self.g.tabla_de(el, v), v.len()),
             Valor::Lista(el, ops) => {
                 if ops.is_empty() {
                     return "zeroinitializer".into();

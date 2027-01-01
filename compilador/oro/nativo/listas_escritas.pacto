@@ -1,0 +1,27 @@
+module oro.nativo.listas_escritas
+
+// Listas escritas que solo se miran, dentro de un bucle: ninguna reserva memoria. Se cuenta en pacto/tests/nativo.rs.
+
+fn nota(k: U64) -> U64 effects { alloc } {
+    let tabla = if k % 2 == 0 { [1, 2, 3, 4] } else { [5, 6] };
+    tabla[k % tabla.len()]
+}
+
+fn es_video(t: ref Text) -> Bool effects { alloc } {
+    let videos = ["MP4", "MKV", "OGV"];
+    t in videos
+}
+
+fn main(out: Key[Console]) effects { console.print, alloc } {
+    let mut notas: U64 = 0;
+    let mut videos: U64 = 0;
+    let mut vueltas: U64 = 0;
+    for k in 0..1000 {
+        notas += nota(k);
+        for t in ["MP3", "MP4", "OGV"] {
+            vueltas += 1;
+            if es_video(ref t) { videos += 1; }
+        }
+    }
+    out.print(f"{notas} {videos} {vueltas}");
+}
