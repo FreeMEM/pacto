@@ -248,7 +248,8 @@ fn trozo(l: ref Lector, desde: U64, es_f: Bool, linea: U64, columna: U64) -> Res
                 else { 255 };
             if vale == 255 {
                 let mut mensaje = "una barra '\\' al final de la línea no quiere decir nada en un texto";
-                if sigue >= 32 and sigue != 127 {
+                // De control son también los de U+0080 a U+009F.
+                if sigue >= 32 and sigue != 127 and not (sigue == 194 and byte(ref l.b, j + 2) < 160) {
                     let fin = fin_de_letra(ref l.b, j + 1);
                     mensaje = f"'{trozo_de(ref l.b, j, fin)}' no quiere decir nada en un texto";
                 }
@@ -410,6 +411,24 @@ fn mal_byte(l: ref Lector, mensaje: Text, arreglo: Text) -> Fallo effects { allo
     fallo("E0001", mensaje, arregla("usar_byte", arreglo), l.linea, l.columna)
 }
 
+/// Si justo en `i` acaba un nombre, un paréntesis o un corchete.
+fn acaba_en_algo(l: ref Lector, i: U64) -> Bool {
+    if l.da.fichas.is_empty() { return false; }
+    let t = ref l.da.fichas[-1];
+    t.hasta == i and (t.clase == Clase.Nombre or t.clase == Clase.Signo and t.texto in [")", "]"])
+}
+
+/// Para qué es en otros lenguajes un signo que Pacto no tiene, y cómo se hace aquí.
+fn signo_de_otros(signo: ref Text) -> Text {
+    match signo {
+        "#" => "un comentario empieza por //, y no hay atributos ni #include",
+        "@" => "quítalo: no hay decoradores ni atributos",
+        "$" | "`" => "un texto con datos dentro es f\"hola {nombre}\"",
+        "“" | "”" | "«" | "»" | "‘" | "’" => "las comillas de un texto son las rectas: \"…\"",
+        _ => "",
+    }
+}
+
 /// Si en `i` está escrito `t`.
 fn pone(b: ref List[U8], i: U64, t: ref List[U8]) -> Bool {
     if i + t.len() > b.len() { return false; }
@@ -449,6 +468,24 @@ pub fn lee(fuente: ref Text) -> Result[Lexico, Fallo] effects { alloc } {
             l.da.comentarios.push(Comentario { linea: l.linea, columna: l.columna, desde: i, hasta: j });
             avanza(mut l, j);
             continue;
+        }
+        // `println!(…)` y `o!`, pegado a lo de antes, no es un `not`.
+        if c == b'!' and sigue != b'=' and acaba_en_algo(ref l, i) {
+            let de_macro = sigue in [b'(', b'[', b'{'];
+            return Err(fallo(
+                "E0001",
+                if de_macro { "Pacto no tiene macros" } else { "un '!' detrás no es nada en Pacto" },
+                arregla(
+                    "como_en_pacto",
+                    if de_macro {
+                        "quita el '!': para escribir en pantalla, out.print(…); un texto con datos es f\"…{x}\", y una lista, [1, 2]"
+                    } else {
+                        "para sacar lo que hay en un Option, o.unwrap_or(v), o let Some(x) = o else { … };"
+                    },
+                ),
+                l.linea,
+                l.columna,
+            ));
         }
         // Símbolos de otros lenguajes que Pacto escribe con palabras.
         let palabra = if c == b'&' and sigue == b'&' { "and" }
@@ -555,7 +592,10 @@ pub fn lee(fuente: ref Text) -> Result[Lexico, Fallo] effects { alloc } {
         let largo: U64 = first(s.len() for s in signos_b if pone(ref l.b, i, ref s)).unwrap_or(0);
         if largo == 0 {
             let fin = fin_de_letra(ref l.b, i);
-            return Err(fallo("E0001", f"carácter inesperado '{a_la_vista(ref l.b, i, fin)}'", [], l.linea, l.columna));
+            let signo = a_la_vista(ref l.b, i, fin);
+            let como = signo_de_otros(ref signo);
+            let arreglos = if como == "" { [] } else { arregla("como_en_pacto", como) };
+            return Err(fallo("E0001", f"carácter inesperado '{signo}'", arreglos, l.linea, l.columna));
         }
         let signo = trozo_de(ref l.b, i, i + largo);
         apunta(mut l, Clase.Signo, signo, i + largo);

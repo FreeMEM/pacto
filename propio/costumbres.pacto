@@ -1,0 +1,854 @@
+module propio.costumbres level 1
+
+// Lo que se escribe por costumbre de otros lenguajes, y cómo es en Pacto. Cuando el análisis falla, se mira lo que hay alrededor de
+// la ficha del fallo y, si se reconoce, el error lo dice. Lo mismo que compilador/sintaxis/src/costumbres.rs: la tabla tiene que
+// ser igual.
+
+use propio.lexico.{Arreglo, Clase, Fallo, Ficha, arregla}
+
+/// `hay`: las fichas de alrededor; la del fallo lleva un `·` delante, y a solas es cualquiera. `^`: ahí empieza una sentencia. `¦`
+/// separa lo que vale en un sitio. `NOMBRE`, `TIPO` (un nombre con mayúscula), `ENTERO`, `DECIMAL`, `TEXTO`, y `e#`: una letra
+/// y cifras. `ALGO`: una palabra, un número, un texto o una llave que se abre.
+///
+/// `donde`, separado por ` + `: `arriba`, fuera de toda llave; `dentro:`, la palabra de la llave abierta; `manda:`, la última palabra
+/// clave de la sentencia; `abre:`, el último paréntesis o corchete abierto (`f(` si es el de una llamada o una firma); `pide:`, lo que
+/// se esperaba.
+///
+/// `falta`: si la primera palabra no existe en Pacto; entonces lo que se dice es eso.
+type Costumbre {
+    hay: Text,
+    donde: Text,
+    falta: Bool,
+    consejo: Text,
+}
+
+/// La primera que encaja es la que vale.
+const COSTUMBRES: List[Costumbre] = [
+    // Palabras con las que empieza una sentencia.
+    Costumbre { hay: "^ loop ·ALGO", donde: "", falta: true, consejo: "un bucle sin final es while true { … }" },
+    Costumbre { hay: "^ elif ·ALGO", donde: "", falta: true, consejo: "es else if" },
+    Costumbre {
+        hay: "^ var¦val¦auto¦final ·ALGO",
+        donde: "",
+        falta: true,
+        consejo: "una variable es let x = …;, o let mut x = …; si luego cambia",
+    },
+    Costumbre {
+        hay: "^ const ·",
+        donde: "",
+        falta: false,
+        consejo: "dentro de una función es let x = …; las const van fuera, con las fn",
+    },
+    Costumbre {
+        hay: "^ switch¦when ·ALGO",
+        donde: "",
+        falta: true,
+        consejo: "elegir entre varios casos es match x { 1 => …, _ => … }",
+    },
+    Costumbre {
+        hay: "^ try¦throw¦raise ·ALGO",
+        donde: "",
+        falta: true,
+        consejo: "lo que puede fallar devuelve Result[T, Text]: Err(…) para avisar, y ? o match al llamarlo",
+    },
+    Costumbre { hay: "^ do ·ALGO", donde: "", falta: true, consejo: "es while true { …; if not c { break; } }" },
+    Costumbre { hay: "^ unless ·ALGO", donde: "", falta: true, consejo: "es if not …" },
+    Costumbre { hay: "^ until ·ALGO", donde: "", falta: true, consejo: "es while not …" },
+    Costumbre { hay: "^ foreach ·ALGO", donde: "", falta: true, consejo: "es for x in l { … }" },
+    Costumbre {
+        hay: "^ print¦println¦printf¦echo¦puts ·ALGO",
+        donde: "",
+        falta: true,
+        consejo: "para escribir en pantalla, out.print(…), con out: Key[Console] en main",
+    },
+    Costumbre {
+        hay: "^ await ·ALGO",
+        donde: "",
+        falta: true,
+        consejo: "no hay async: para repartir un trabajo entre núcleos, par for",
+    },
+    Costumbre {
+        hay: "^ assert ·ALGO",
+        donde: "",
+        falta: true,
+        consejo: "es if not c { … }, o un contrato en la firma: requires c",
+    },
+    // Lo que va fuera de las funciones.
+    Costumbre {
+        hay: "·struct¦class¦record¦interface",
+        donde: "arriba",
+        falta: true,
+        consejo: "es type Nombre { campo: Tipo }",
+    },
+    Costumbre { hay: "·def¦func¦function¦fun¦proc", donde: "arriba", falta: true, consejo: "es fn" },
+    Costumbre {
+        hay: "·import¦from¦include¦using¦require",
+        donde: "arriba",
+        falta: true,
+        consejo: "es use carpeta.modulo, sin ';'",
+    },
+    Costumbre { hay: "·public¦export", donde: "arriba", falta: true, consejo: "es pub" },
+    Costumbre {
+        hay: "·private",
+        donde: "arriba",
+        falta: true,
+        consejo: "quítalo: lo que no lleva pub solo se ve en su módulo",
+    },
+    Costumbre {
+        hay: "·static¦var¦val¦final",
+        donde: "arriba",
+        falta: true,
+        consejo: "lo que vale en todo el programa es const NOMBRE: Tipo = …;",
+    },
+    Costumbre {
+        hay: "·async",
+        donde: "arriba",
+        falta: true,
+        consejo: "para repartir un trabajo entre núcleos, par for",
+    },
+    Costumbre {
+        hay: "·let",
+        donde: "arriba",
+        falta: false,
+        consejo: "lo que vale en todo el programa es const NOMBRE: Tipo = …;",
+    },
+    Costumbre {
+        hay: "·typedef",
+        donde: "arriba",
+        falta: true,
+        consejo: "un tipo no tiene otro nombre; con una condición, es type Nota = U8 where value <= 10",
+    },
+    Costumbre {
+        hay: "·mod¦namespace¦package",
+        donde: "arriba",
+        falta: true,
+        consejo: "cada fichero es un módulo, y su nombre va arriba del todo: module carpeta.nombre level 1",
+    },
+    Costumbre { hay: "·union", donde: "arriba", falta: true, consejo: "es enum Nombre { Uno(x: U8), Otro }" },
+    Costumbre { hay: "·;", donde: "arriba + manda:use", falta: false, consejo: "quítalo: use no lleva ';'" },
+    Costumbre {
+        hay: "} ·effects",
+        donde: "arriba",
+        falta: false,
+        consejo: "va en la firma, antes del cuerpo: fn f() effects { alloc } { … }",
+    },
+    // Las firmas y los tipos.
+    Costumbre { hay: "type TIPO = ·{", donde: "", falta: false, consejo: "quita el '=': type P { … }" },
+    Costumbre {
+        hay: "( TIPO ·",
+        donde: "dentro:enum + abre:f(",
+        falta: false,
+        consejo: "cada dato lleva su nombre: A(valor: U8)",
+    },
+    Costumbre {
+        hay: ", TIPO ·",
+        donde: "dentro:enum + abre:f(",
+        falta: false,
+        consejo: "cada dato lleva su nombre: A(valor: U8)",
+    },
+    Costumbre {
+        hay: "·{",
+        donde: "dentro:enum",
+        falta: false,
+        consejo: "los datos de un caso van entre paréntesis: A(x: U8)",
+    },
+    Costumbre {
+        hay: "·=",
+        donde: "dentro:enum",
+        falta: false,
+        consejo: "un caso no lleva número: si hace falta, que lo dé una fn con un match",
+    },
+    Costumbre { hay: "·;", donde: "dentro:enum¦type", falta: false, consejo: "se separan con comas" },
+    Costumbre { hay: "·pub", donde: "dentro:type", falta: false, consejo: "quítalo: los campos no lo llevan" },
+    Costumbre {
+        hay: "NOMBRE ·TIPO",
+        donde: "dentro:type",
+        falta: false,
+        consejo: "entre el campo y su tipo van dos puntos: x: U8",
+    },
+    Costumbre {
+        hay: "·mut",
+        donde: "manda:fn + abre:f( + pide:un parámetro",
+        falta: false,
+        consejo: "va delante del tipo: x: mut U8",
+    },
+    Costumbre {
+        hay: "·ref",
+        donde: "manda:fn + abre:f( + pide:un parámetro",
+        falta: false,
+        consejo: "va delante del tipo: x: ref U8",
+    },
+    Costumbre {
+        hay: "·=",
+        donde: "manda:fn + abre:f( + pide:)",
+        falta: false,
+        consejo: "un parámetro no lleva un valor por si falta: pásalo siempre, o haz otra fn",
+    },
+    Costumbre {
+        hay: "(¦, TIPO ·NOMBRE",
+        donde: "manda:fn + abre:f(",
+        falta: false,
+        consejo: "el nombre va delante: x: U8",
+    },
+    Costumbre {
+        hay: "NOMBRE ·)¦,",
+        donde: "manda:fn + abre:f( + pide::",
+        falta: false,
+        consejo: "cada parámetro dice su tipo: x: U8",
+    },
+    Costumbre {
+        hay: ") ·:¦=>",
+        donde: "manda:fn",
+        falta: false,
+        consejo: "lo que devuelve va detrás de ->: fn f() -> U8",
+    },
+    Costumbre {
+        hay: "·throws",
+        donde: "manda:fn",
+        falta: true,
+        consejo: "lo que puede fallar devuelve Result[T, Text]",
+    },
+    Costumbre {
+        hay: "·where",
+        donde: "manda:fn",
+        falta: false,
+        consejo: "lo que tiene que cumplir un tipo va con él: fn f[T: Num](x: T)",
+    },
+    Costumbre { hay: "effects ·NOMBRE", donde: "", falta: false, consejo: "van entre llaves: effects { alloc }" },
+    Costumbre { hay: "fn NOMBRE ·<", donde: "", falta: false, consejo: "los tipos van entre corchetes: fn f[T](x: T)" },
+    Costumbre { hay: "TIPO ·<", donde: "", falta: false, consejo: "los tipos van entre corchetes: List[U8]" },
+    Costumbre {
+        hay: "·[",
+        donde: "pide:un tipo",
+        falta: false,
+        consejo: "una lista es List[U8], y si su largo no cambia, Array[U8, 4]",
+    },
+    Costumbre {
+        hay: "-> ( ·",
+        donde: "",
+        falta: false,
+        consejo: "no hay tuplas: haz un type con un campo para cada cosa",
+    },
+    Costumbre {
+        hay: "TIPO¦] ·?¦|",
+        donde: "manda:fn¦let¦type",
+        falta: false,
+        consejo: "lo que puede faltar es Option[T]",
+    },
+    // Los bucles y las decisiones.
+    Costumbre {
+        hay: "for ·( NOMBRE ,",
+        donde: "",
+        falta: false,
+        consejo: "no hay tuplas: haz un type con un campo para cada cosa",
+    },
+    Costumbre { hay: "for ·(", donde: "", falta: false, consejo: "es for i in 0..n { … }" },
+    Costumbre { hay: "for NOMBRE ·=", donde: "", falta: false, consejo: "es for i in 0..n { … }" },
+    Costumbre { hay: "for NOMBRE ·:¦of", donde: "", falta: false, consejo: "es for x in l" },
+    Costumbre {
+        hay: "·step",
+        donde: "manda:for",
+        falta: true,
+        consejo: "el paso se da a mano: while i < n { …; i += 2; }",
+    },
+    Costumbre {
+        hay: "·,",
+        donde: "manda:for + pide:{",
+        falta: false,
+        consejo: "para recorrer dos cosas, un for dentro de otro",
+    },
+    Costumbre {
+        hay: "·for",
+        donde: "manda:for + pide:]¦)",
+        falta: false,
+        consejo: "aquí cabe un solo for: para dos, bucles de los de siempre, uno dentro de otro",
+    },
+    Costumbre {
+        hay: "·then¦do",
+        donde: "manda:if¦while¦for",
+        falta: true,
+        consejo: "quítalo: el cuerpo va entre llaves",
+    },
+    Costumbre {
+        hay: "·:",
+        donde: "manda:if¦while¦for¦else + pide:{",
+        falta: false,
+        consejo: "el cuerpo va entre llaves: if c { … }",
+    },
+    Costumbre {
+        hay: "·..",
+        donde: "",
+        falta: false,
+        consejo: "un rango no se guarda: va en for i in 0..n, en l[a..b] o en x in 0..=9",
+    },
+    Costumbre { hay: "·=", donde: "manda:if¦while", falta: false, consejo: "para comparar es ==" },
+    Costumbre {
+        hay: "case ·ALGO",
+        donde: "dentro:match",
+        falta: true,
+        consejo: "quítalo: cada caso empieza por su patrón",
+    },
+    Costumbre {
+        hay: "·else",
+        donde: "dentro:match + pide:un patrón",
+        falta: false,
+        consejo: "los demás casos son _ => …",
+    },
+    Costumbre { hay: "·->", donde: "dentro:match", falta: false, consejo: "es =>" },
+    Costumbre { hay: "( ·( )", donde: "pide:un patrón", falta: false, consejo: "para lo que no lleva nada, Ok(_)" },
+    Costumbre { hay: "? ? ·", donde: "", falta: false, consejo: "lo que vale si falta es o.unwrap_or(v)" },
+    Costumbre { hay: "? ·ENTERO¦DECIMAL¦NOMBRE¦TEXTO :", donde: "", falta: false, consejo: "es if c { a } else { b }" },
+    // Las variables y las cuentas.
+    Costumbre { hay: "^ NOMBRE ·: =", donde: "", falta: false, consejo: "una variable nueva es let x = …;" },
+    Costumbre { hay: "·: =", donde: "", falta: false, consejo: "quita los dos puntos" },
+    Costumbre {
+        hay: "let ·(",
+        donde: "",
+        falta: false,
+        consejo: "no hay tuplas: haz un type con un campo para cada cosa",
+    },
+    Costumbre {
+        hay: "let mut ·(",
+        donde: "",
+        falta: false,
+        consejo: "no hay tuplas: haz un type con un campo para cada cosa",
+    },
+    Costumbre {
+        hay: "·;",
+        donde: "manda:let + pide:=",
+        falta: false,
+        consejo: "una variable nace con su valor: let x: U8 = 0;",
+    },
+    Costumbre {
+        hay: "·else",
+        donde: "manda:let + pide:;",
+        falta: false,
+        consejo: "si puede no encajar, di con qué: let Some(x) = … else { … };",
+    },
+    Costumbre { hay: "·if", donde: "manda:let¦return", falta: false, consejo: "va delante: if c { a } else { b }" },
+    Costumbre { hay: "·if", donde: "pide:;", falta: false, consejo: "va delante: if c { … }" },
+    Costumbre {
+        hay: "= new ·ALGO",
+        donde: "",
+        falta: true,
+        consejo: "un registro se escribe con sus campos: Punto { x: 1, y: 2 }",
+    },
+    Costumbre {
+        hay: "·as",
+        donde: "",
+        falta: true,
+        consejo: "let y: U8 = x; lo convierte si cabe, y x.wrap_u8() se queda con los bits que caben",
+    },
+    Costumbre {
+        hay: "·is¦instanceof",
+        donde: "",
+        falta: true,
+        consejo: "si falta o no lo dicen o.is_none() y o.is_some(); lo demás, == o match",
+    },
+    Costumbre { hay: "+ ·+ ;¦)¦}", donde: "", falta: false, consejo: "es x += 1;" },
+    Costumbre { hay: "·+ + NOMBRE", donde: "", falta: false, consejo: "es x += 1;" },
+    Costumbre { hay: "- - ·;¦)¦}", donde: "", falta: false, consejo: "es x -= 1;" },
+    Costumbre { hay: "* ·*", donde: "", falta: false, consejo: "no hay potencias: escribe x * x" },
+    Costumbre { hay: "==¦!= ·=", donde: "", falta: false, consejo: "sobra un '='" },
+    Costumbre { hay: "< ·>", donde: "", falta: false, consejo: "distinto es !=" },
+    Costumbre {
+        hay: ".. ·.",
+        donde: "",
+        falta: false,
+        consejo: "son dos puntos, y el final no entra: 0..3 es 0, 1 y 2",
+    },
+    Costumbre { hay: "·. ENTERO", donde: "", falta: false, consejo: "lleva un cero delante: 0.5" },
+    Costumbre { hay: "ENTERO . ·", donde: "", falta: false, consejo: "lleva una cifra detrás del punto: 5.0" },
+    Costumbre {
+        hay: ". ·ENTERO",
+        donde: "",
+        falta: false,
+        consejo: "no hay tuplas: haz un type con un campo para cada cosa",
+    },
+    Costumbre { hay: "ENTERO ·e#", donde: "", falta: false, consejo: "lleva un punto: 1.0e6" },
+    Costumbre { hay: "ENTERO ·b#¦o#", donde: "", falta: false, consejo: "los enteros van en decimal o con 0x: 0xFF" },
+    Costumbre {
+        hay: "ENTERO¦DECIMAL ·u8¦u16¦u32¦u64¦usize¦i8¦i16¦i32¦i64¦f32¦f64",
+        donde: "",
+        falta: false,
+        consejo: "el tipo se dice al guardarlo: let x: U8 = 3;",
+    },
+    // Lo demás.
+    Costumbre {
+        hay: "= lambda ·",
+        donde: "",
+        falta: true,
+        consejo: "no hay funciones sin nombre: usa [f(x) for x in l], sum(…), any(…) o una fn aparte",
+    },
+    Costumbre {
+        hay: "·|",
+        donde: "",
+        falta: false,
+        consejo: "no hay funciones sin nombre: usa [f(x) for x in l], sum(…), any(…) o una fn aparte",
+    },
+    Costumbre {
+        hay: "·fn",
+        donde: "dentro:fn¦if¦while¦for¦match¦else",
+        falta: false,
+        consejo: "cada fn va fuera de las demás, y no hay funciones sin nombre; si esta ya está fuera, más arriba falta una '}'",
+    },
+    Costumbre {
+        hay: "·&",
+        donde: "",
+        falta: false,
+        consejo: "se presta con ref, o con mut si va a cambiar: f(ref x), y en la firma x: ref U8",
+    },
+    Costumbre {
+        hay: "NOMBRE ·: :",
+        donde: "",
+        falta: false,
+        consejo: "lo de un módulo o de un enum va detrás de un punto: dic.pon, Color.Rojo",
+    },
+    Costumbre {
+        hay: "NOMBRE ·=",
+        donde: "abre:f(",
+        falta: false,
+        consejo: "los argumentos van en su orden y sin nombre: f(3)",
+    },
+    Costumbre { hay: "·:", donde: "abre:[", falta: false, consejo: "un trozo es l[a..b], l[a..] o l[..b]" },
+    Costumbre {
+        hay: "·,",
+        donde: "abre:(",
+        falta: false,
+        consejo: "no hay tuplas: haz un type con un campo para cada cosa",
+    },
+    Costumbre {
+        hay: "{ TEXTO ·:",
+        donde: "",
+        falta: false,
+        consejo: "no hay diccionarios escritos: use bibliotecas.dic, let mut d: dic.Dic[Text, I64] = dic.nuevo();, y dic.pon(mut d, \"a\", 1)",
+    },
+    Costumbre {
+        hay: "TEXTO ·TEXTO",
+        donde: "pide:;",
+        falta: false,
+        consejo: "un texto va en una sola línea, con \\n donde salta, y dos se juntan con +",
+    },
+    Costumbre {
+        hay: "·/ *",
+        donde: "",
+        falta: false,
+        consejo: "los comentarios empiezan por // y acaban con la línea",
+    },
+    Costumbre { hay: "·*", donde: "", falta: false, consejo: "quítalo: lo prestado se usa tal cual" },
+    Costumbre {
+        hay: "·NOMBRE¦ENTERO¦DECIMAL¦TEXTO",
+        donde: "abre:f( + pide:)",
+        falta: false,
+        consejo: "entre uno y otro va una ','",
+    },
+    Costumbre {
+        hay: "·NOMBRE¦ENTERO¦DECIMAL¦TEXTO",
+        donde: "abre:[ + pide:]",
+        falta: false,
+        consejo: "entre uno y otro va una ','",
+    },
+];
+
+/// Un nombre que no existe: qué se buscaba (un tipo, un valor, una función, o el tipo que tiene el método; `""`, cualquiera), las
+/// palabras (`*`, las que no estén en otra línea) y cómo es.
+type Nombre {
+    de: Text,
+    son: Text,
+    consejo: Text,
+}
+
+const NOMBRES: List[Nombre] = [
+    Nombre { de: "tipo", son: "usize size_t uint unsigned ulong uint64_t UInt", consejo: "es U64" },
+    Nombre { de: "tipo", son: "int Int Integer integer isize long Long int64_t", consejo: "es I64" },
+    Nombre { de: "tipo", son: "Float float double Double", consejo: "es F64, o F32 si basta con menos" },
+    Nombre { de: "tipo", son: "byte Byte char Char rune", consejo: "es U8" },
+    Nombre { de: "tipo", son: "string String str Str", consejo: "es Text" },
+    Nombre { de: "tipo", son: "bool boolean Boolean", consejo: "es Bool" },
+    Nombre { de: "tipo", son: "Vec vec vector Vector ArrayList list array Seq Slice", consejo: "es List[T]" },
+    Nombre {
+        de: "tipo",
+        son: "Map HashMap BTreeMap Dict dict Dictionary Set HashSet",
+        consejo: "use bibliotecas.dic, let mut d: dic.Dic[Text, I64] = dic.nuevo();, dic.pon(mut d, \"a\", 1), y dic.da(ref d, ref \"a\"), que da un Option",
+    },
+    Nombre { de: "tipo", son: "Optional Maybe", consejo: "es Option[T]" },
+    Nombre { de: "tipo", son: "Either Expected", consejo: "es Result[T, E]" },
+    Nombre { de: "tipo", son: "void Void Unit None unit", consejo: "lo que no da nada no lleva ->: fn f(x: U8) { … }" },
+    Nombre {
+        de: "valor",
+        son: "null nil NULL nullptr undefined",
+        consejo: "lo que puede faltar es Option[T]: Some(x) si está, None si falta",
+    },
+    Nombre { de: "valor", son: "True TRUE", consejo: "es true" },
+    Nombre { de: "valor", son: "False FALSE", consejo: "es false" },
+    Nombre {
+        de: "valor",
+        son: "self this",
+        consejo: "lo que recibe una función lleva su nombre: fn mueve(p: mut Punto), y se llama mueve(mut p)",
+    },
+    Nombre {
+        de: "valor",
+        son: "console System Console stdout std",
+        consejo: "para escribir en pantalla, out.print(…), con out: Key[Console] en main",
+    },
+    Nombre { de: "valor", son: "Math math", consejo: "son métodos del número: x.sqrt(), x.abs(), x.min(y)" },
+    Nombre { de: "valor", son: "List Vec Array vector", consejo: "una lista se escribe [1, 2, 3], y vacía, []" },
+    Nombre { de: "valor", son: "Text String", consejo: "un texto vacío es \"\", y de una List[U8] sale con l.utf8()" },
+    Nombre {
+        de: "valor",
+        son: "Map HashMap Dict Dictionary",
+        consejo: "use bibliotecas.dic, let mut d: dic.Dic[Text, I64] = dic.nuevo();, dic.pon(mut d, \"a\", 1), y dic.da(ref d, ref \"a\"), que da un Option",
+    },
+    Nombre { de: "valor", son: "pass", consejo: "un bloque sin nada es {}" },
+    Nombre {
+        de: "valor",
+        son: "U8 U16 U32 U64 I8 I16 I32 I64 F32 F64 u8 u16 u32 u64 usize i8 i16 i32 i64 f32 f64",
+        consejo: "de un tipo no sale nada: para convertir, let y: U8 = x;, y el mayor se escribe, 255",
+    },
+    Nombre {
+        de: "función",
+        son: "print println printf puts echo",
+        consejo: "para escribir en pantalla, out.print(…), con out: Key[Console] en main",
+    },
+    Nombre {
+        de: "función",
+        son: "input readline read_line gets",
+        consejo: "con una llave en main, tec: Key[Console], tec.read_line() da un Option[Text]",
+    },
+    Nombre { de: "función", son: "len size strlen", consejo: "es x.len()" },
+    Nombre { de: "función", son: "str string String Text to_string repr", consejo: "es x.to_text(), o f\"{x}\"" },
+    Nombre {
+        de: "función",
+        son: "int Int parseInt atoi",
+        consejo: "de un texto, t.parse_int(), que da un Option[I64]; de un número con decimales, x.to_i64()",
+    },
+    Nombre {
+        de: "función",
+        son: "float Float double parseFloat atof",
+        consejo: "de un texto, t.parse_float(), que da un Option[F64]; de un entero, x.to_f64()",
+    },
+    Nombre {
+        de: "función",
+        son: "U8 U16 U32 U64 I8 I16 I32 I64",
+        consejo: "let y: U8 = x; lo convierte si cabe, y x.wrap_u8() se queda con los bits que caben",
+    },
+    Nombre { de: "función", son: "F32 F64", consejo: "es x.to_f64() o x.to_f32()" },
+    Nombre { de: "función", son: "range", consejo: "un rango es a..b: for i in 0..n" },
+    Nombre {
+        de: "función",
+        son: "zip",
+        consejo: "recorre una con su cuenta y mira la otra: for i, x in a { … b[i] … }",
+    },
+    Nombre { de: "función", son: "abs fabs sqrt", consejo: "es un método: x.abs(), x.sqrt()" },
+    Nombre { de: "función", son: "pow", consejo: "no hay potencias: escribe x * x" },
+    Nombre {
+        de: "función",
+        son: "sort sorted",
+        consejo: "use bibliotecas.ordena, y ordena.lista(mut l), u ordena.por(mut l, claves) para ordenar por otra cosa",
+    },
+    Nombre {
+        de: "función",
+        son: "list Vec vec Array array vector",
+        consejo: "una lista se escribe [1, 2, 3], y vacía, []",
+    },
+    Nombre {
+        de: "función",
+        son: "dict Dict Map HashMap",
+        consejo: "use bibliotecas.dic, let mut d: dic.Dic[Text, I64] = dic.nuevo();, dic.pon(mut d, \"a\", 1), y dic.da(ref d, ref \"a\"), que da un Option",
+    },
+    Nombre {
+        de: "función",
+        son: "assert debug_assert",
+        consejo: "es if not c { … }, o un contrato en la firma: requires c",
+    },
+    Nombre { de: "función", son: "exit quit", consejo: "el código con el que acaba lo da main: fn main(…) -> U8" },
+    Nombre {
+        de: "función",
+        son: "panic abort todo unimplemented unreachable",
+        consejo: "si no puede pasar, requires c en la firma; si puede, devuelve Err(…)",
+    },
+    Nombre { de: "función", son: "ord chr", consejo: "la letra es un byte: b'a' es 97, y [b].utf8() da su texto" },
+    Nombre {
+        de: "List",
+        son: "iter iter_mut into_iter",
+        consejo: "quítalo: una lista se recorre tal cual, for x in l",
+    },
+    Nombre { de: "List", son: "map", consejo: "es [f(x) for x in l]" },
+    Nombre { de: "List", son: "filter", consejo: "es [x for x in l if …]" },
+    Nombre { de: "List", son: "collect to_vec to_list", consejo: "quítalo: [f(x) for x in l] ya da una lista" },
+    Nombre { de: "List", son: "sum", consejo: "es sum(x for x in l)" },
+    Nombre { de: "List", son: "any all", consejo: "es any(x > 0 for x in l), y lo mismo con all" },
+    Nombre {
+        de: "List",
+        son: "count",
+        consejo: "cuántos cumplen algo es count(x > 0 for x in l), y cuántos hay, l.len()",
+    },
+    Nombre { de: "List", son: "max min", consejo: "es max(x for x in l), que da un Option, y lo mismo con min" },
+    Nombre { de: "List", son: "fold reduce", consejo: "es sum(…), max(…), o un for con un let mut" },
+    Nombre { de: "List", son: "for_each forEach each", consejo: "es for x in l { … }" },
+    Nombre { de: "List", son: "zip", consejo: "recorre una con su cuenta y mira la otra: for i, x in a { … b[i] … }" },
+    Nombre {
+        de: "List",
+        son: "sort sorted sort_by sort_by_key sort_unstable",
+        consejo: "use bibliotecas.ordena, y ordena.lista(mut l), u ordena.por(mut l, claves) para ordenar por otra cosa",
+    },
+    Nombre { de: "List", son: "append add push_back add_last", consejo: "es l.push(x), y para juntar dos, l += otra" },
+    Nombre { de: "List", son: "extend concat append_all addAll", consejo: "es l += otra" },
+    Nombre { de: "List", son: "first front head", consejo: "es l[0], o l.get(0), que da un Option" },
+    Nombre { de: "List", son: "last back peek top", consejo: "es l[-1]" },
+    Nombre { de: "List", son: "clear", consejo: "es l = []" },
+    Nombre {
+        de: "List",
+        son: "find index index_of indexOf position",
+        consejo: "es first(i for i, x in l if x == y), que da un Option",
+    },
+    Nombre { de: "List", son: "erase delete remove_at removeAt", consejo: "es l.remove(i)" },
+    Nombre { de: "List", son: "pop_front popleft shift", consejo: "es l.remove(0)" },
+    Nombre { de: "List", son: "push_front unshift prepend", consejo: "es l.insert(0, x)" },
+    Nombre { de: "List", son: "slice subList skip", consejo: "un trozo es l[a..b], l[a..] o l[..b]" },
+    Nombre {
+        de: "List",
+        son: "from_utf8 decode to_string to_text",
+        consejo: "de una List[U8] sale un texto con l.utf8(), y de una List[Text], con l.join(\", \")",
+    },
+    Nombre {
+        de: "Text",
+        son: "chars char_at charAt as_bytes",
+        consejo: "t.bytes() da sus bytes, y b'a' es el de una letra",
+    },
+    Nombre {
+        de: "Text",
+        son: "get push pop insert remove swap append add concat",
+        consejo: "un texto no se cambia por dentro: haz otro con +, o mira t.bytes()",
+    },
+    Nombre { de: "Text", son: "replace", consejo: "es t.split(a).join(b)" },
+    Nombre {
+        de: "Text",
+        son: "find index index_of indexOf",
+        consejo: "si está lo dice t.contains(x), y t.split(x) lo parte",
+    },
+    Nombre { de: "Text", son: "substring substr slice", consejo: "es t.bytes()[a..b].utf8(), que da un Option[Text]" },
+    Nombre { de: "Text", son: "startsWith startswith", consejo: "es t.starts_with(x)" },
+    Nombre { de: "Text", son: "endsWith endswith", consejo: "es t.ends_with(x)" },
+    Nombre { de: "Text", son: "toUpperCase upper to_uppercase", consejo: "es t.to_upper()" },
+    Nombre { de: "Text", son: "toLowerCase lower to_lowercase", consejo: "es t.to_lower()" },
+    Nombre { de: "Text", son: "strip trim_start trim_end", consejo: "es t.trim()" },
+    Nombre { de: "Text", son: "parse to_int toInt", consejo: "es t.parse_int(), que da un Option[I64]" },
+    Nombre { de: "número", son: "pow powi", consejo: "no hay potencias: escribe x * x" },
+    Nombre { de: "número", son: "clamp", consejo: "es x.max(a).min(b)" },
+    Nombre {
+        de: "número",
+        son: "floor trunc round ceil",
+        consejo: "x.to_i64() le quita los decimales, y el más cercano de un positivo es (x + 0.5).to_i64()",
+    },
+    Nombre { de: "número", son: "to_int toInt", consejo: "es x.to_i64()" },
+    Nombre { de: "número", son: "wrapping_add wrapping_sub wrapping_mul", consejo: "es a +% b, a -% b o a *% b" },
+    Nombre {
+        de: "número",
+        son: "is_digit isdigit is_ascii_digit is_alphabetic isalpha is_alphanumeric is_whitespace isspace",
+        consejo: "es b in b'0'..=b'9', b in b'a'..=b'z' o b in [b' ', b'\\t']",
+    },
+    Nombre { de: "número", son: "is_some is_none unwrap unwrap_or expect", consejo: "quítalo: un número está siempre" },
+    Nombre {
+        de: "Option",
+        son: "unwrap expect unwrap_or_else unwrap_or_default value get or_else",
+        consejo: "es o.unwrap_or(v), o let Some(x) = o else { … };",
+    },
+    Nombre { de: "Option", son: "ok_or ok_or_else", consejo: "es let Some(x) = o else { return Err(…); };" },
+    Nombre { de: "Option", son: "*", consejo: "está dentro de un Option: if let Some(x) = o { … }" },
+    Nombre {
+        de: "Result",
+        son: "unwrap expect unwrap_or_else unwrap_or_default value get",
+        consejo: "es let Ok(x) = r else { … };, o r?",
+    },
+    Nombre { de: "Result", son: "*", consejo: "está dentro de un Result: if let Ok(x) = r { … }, o r?" },
+    Nombre {
+        de: "Console",
+        son: "println printf write writeln puts log",
+        consejo: "es out.print(x), que ya salta de línea",
+    },
+    Nombre {
+        de: "Console",
+        son: "input readline readln gets read",
+        consejo: "es tec.read_line(), que da un Option[Text]",
+    },
+    Nombre {
+        de: "llave",
+        son: "Files File Fs Disk",
+        consejo: "para leer ficheros, Key[FsRead]; para escribirlos, Key[FsWrite]",
+    },
+    Nombre { de: "llave", son: "Stdin Stdout Terminal Io IO", consejo: "es Key[Console]" },
+    Nombre { de: "llave", son: "Time Timer", consejo: "es Key[Clock]" },
+    Nombre { de: "llave", son: "Process Exec Shell Command", consejo: "es Key[Run]" },
+    Nombre { de: "llave", son: "Net Network Socket Http", consejo: "para atender conexiones, Key[Listen]" },
+    Nombre { de: "()", son: "*", consejo: "lo de antes no da nada: ponlo en otra línea" },
+    Nombre { de: "", son: "size length count", consejo: "es x.len()" },
+    Nombre { de: "", son: "isEmpty empty", consejo: "es x.is_empty()" },
+    Nombre { de: "", son: "includes has contains_key", consejo: "es x.contains(y)" },
+    Nombre { de: "", son: "to_string toString to_str to_owned", consejo: "es x.to_text(), o f\"{x}\"" },
+    Nombre { de: "", son: "clone cloned", consejo: "es x.copy()" },
+    Nombre { de: "", son: "as_str as_ref as_mut borrow", consejo: "quítalo: se presta con ref o con mut" },
+    Nombre {
+        de: "type",
+        son: "*",
+        consejo: "un type no lleva métodos: llama a la función, f(ref x), o f(mut x) si lo cambia",
+    },
+];
+
+/// Cómo se escribe en Pacto un nombre que no existe, si es una costumbre.
+pub fn en_pacto(que: Text, nombre: ref Text) -> List[Arreglo] effects { alloc } {
+    let suyo = nombre.to_upper();
+    if que == "tipo" and suyo in ["U8", "U16", "U32", "U64", "I8", "I16", "I32", "I64", "F32", "F64"] {
+        return arregla("como_en_pacto", f"es {suyo}");
+    }
+    let mut k = busca(ref que, ref nombre);
+    if k.is_none() { k = busca(ref "", ref nombre); }
+    if k.is_none() { k = busca(ref que, ref "*"); }
+    let Some(k) = k else { return []; };
+    arregla("como_en_pacto", NOMBRES[k].consejo.copy())
+}
+
+fn busca(de: ref Text, n: ref Text) -> Option[U64] effects { alloc } {
+    first(k for k, x in NOMBRES if x.de == de and any(p == n for p in x.son.split(" ")))
+}
+
+/// Dónde está la ficha del fallo.
+type Sitio {
+    abre: Text,
+    dentro: Text,
+    manda: Text,
+    arriba: Bool,
+}
+
+/// El fallo, con el consejo si es una costumbre de las de la tabla.
+pub fn aconseja(f: ref List[Ficha], de: Fallo) -> Fallo effects { alloc } {
+    let mut d = de;
+    // Los demás ya dicen qué pasa.
+    if d.codigo != "E0001" or not (d.mensaje.starts_with("se esperaba") or d.mensaje.starts_with("falta ';'")) {
+        return d;
+    }
+    let Some(i) = first(k for k, x in f if x.linea == d.linea and x.columna == d.columna) else { return d; };
+    // Lo que empieza una línea no es de la de antes: a la de antes le falta el final.
+    if i > 0 and f[i - 1].linea < f[i].linea and f[i].texto != "else" and d.mensaje.starts_with("se esperaba ';'") {
+        d.arreglos = arregla("anadir_punto_y_coma", "añade ';' al final de la línea de antes");
+        return d;
+    }
+    let s = sitio(ref f, i);
+    for x in COSTUMBRES {
+        let Some(primera) = encajan(ref f, i, ref x.hay) else { continue; };
+        if not all(es_ahi(ref s, ref d.mensaje, ref c) for c in x.donde.split(" + ")) { continue; }
+        if x.falta {
+            let palabra = first(k for k in primera..f.len() if f[k].clase != Clase.Signo).unwrap_or(primera);
+            d.mensaje = f"Pacto no tiene '{f[palabra].texto}'";
+        }
+        d.arreglos = arregla("como_en_pacto", x.consejo.copy());
+        return d;
+    }
+    d
+}
+
+fn es_palabra(t: ref Ficha) -> Bool { t.clase in [Clase.Nombre, Clase.Clave, Clase.Signo] }
+
+fn es(t: ref Ficha, que: ref Text) -> Bool effects { alloc } {
+    que == "" or any(es_uno(ref t, ref q) for q in que.split("¦"))
+}
+
+fn es_uno(t: ref Ficha, q: ref Text) -> Bool effects { alloc } {
+    match q {
+        "ENTERO" => return t.clase == Clase.Entero,
+        "DECIMAL" => return t.clase == Clase.Decimal,
+        "TEXTO" => return t.clase == Clase.Texto,
+        "ALGO" => return if t.clase == Clase.Signo { t.texto in ["{", "f\""] } else { t.clase != Clase.Fin },
+        _ => {},
+    }
+    if t.clase == Clase.Nombre {
+        if q == "NOMBRE" or q == "TIPO" and t.mayuscula { return true; }
+        if q.byte_len() == 2 and q.ends_with("#") {
+            let b = t.texto.bytes();
+            return b.len() > 1 and b[0] == q.bytes()[0] and all(c in b'0'..=b'9' for c in b[1..]);
+        }
+    }
+    es_palabra(ref t) and t.texto == q
+}
+
+/// Si alrededor de `i` están esas fichas, la primera.
+fn encajan(f: ref List[Ficha], i: U64, hay: ref Text) -> Option[U64] effects { alloc } {
+    let son = hay.split(" ");
+    let empieza = son[0] == "^";
+    let quita: U64 = if empieza { 1 } else { 0 };
+    let Some(del_fallo) = first(k for k, x in son if x.starts_with("·")) else { return None; };
+    if i + quita < del_fallo or i + son.len() - del_fallo > f.len() { return None; }
+    let primera = i + quita - del_fallo;
+    if empieza and primera > 0 and not es(ref f[primera - 1], ref ";¦{¦}") { return None; }
+    for k in quita..son.len() {
+        let t = ref f[primera + k - quita];
+        let cabe = if k == del_fallo {
+            let partes = son[k].split("·");
+            es(ref t, ref partes[1])
+        } else {
+            es(ref t, ref son[k])
+        };
+        if not cabe { return None; }
+    }
+    Some(primera)
+}
+
+fn es_ahi(s: ref Sitio, mensaje: ref Text, donde: ref Text) -> Bool effects { alloc } {
+    if donde == "" { return true; }
+    if donde == "arriba" { return s.arriba and mensaje.starts_with("se esperaba fn,"); }
+    let k = first(k for k, c in donde.bytes() if c == b':').unwrap_or(0);
+    let cual = donde.bytes()[k + 1..].utf8().unwrap_or("");
+    if donde.starts_with("pide:") { return any(mensaje.starts_with(f"se esperaba '{c}'") for c in cual.split("¦")); }
+    if donde.starts_with("dentro:") { return es_una(ref s.dentro, ref cual); }
+    if donde.starts_with("manda:") { return es_una(ref s.manda, ref cual); }
+    es_una(ref s.abre, ref cual)
+}
+
+fn es_una(x: ref Text, cual: ref Text) -> Bool effects { alloc } { any(c == x for c in cual.split("¦")) }
+
+/// Mira hacia atrás desde `i`: lo que se abre y sigue abierto, y las palabras de la sentencia.
+fn sitio(f: ref List[Ficha], i: U64) -> Sitio effects { alloc } {
+    let mut s = Sitio { abre: "", dentro: "", manda: "", arriba: false };
+    let mut cerrados: U64 = 0;
+    let mut en_la_sentencia = true;
+    let mut en_llaves = false;
+    for k in 0..i reversed {
+        if not es_palabra(ref f[k]) { continue; }
+        let t = ref f[k].texto;
+        if t in [")", "]", "}"] {
+            cerrados += 1;
+            if t == "}" { en_la_sentencia = false; }
+            continue;
+        }
+        if t in ["(", "[", "{"] and cerrados > 0 {
+            cerrados -= 1;
+            continue;
+        }
+        if cerrados > 0 { continue; }
+        if en_llaves {
+            if t in ["enum", "type", "match", "fn", "if", "while", "for", "else"] {
+                s.dentro = t.copy();
+                return s;
+            }
+            if t in [";", "{"] { return s; }
+            continue;
+        }
+        if s.abre == "" and t == "(" {
+            s.abre = if k > 0 and es(ref f[k - 1], ref "NOMBRE¦)¦]") { "f(" } else { "(" };
+        } else if s.abre == "" and t == "[" {
+            s.abre = "[";
+        }
+        if t == "{" { en_llaves = true; }
+        if t in ["{", ";"] { en_la_sentencia = false; }
+        if en_la_sentencia
+                and s.manda == ""
+                and t in [
+                    "use", "type", "enum", "fn", "module", "const", "let", "for", "while", "if", "match", "return",
+                    "else",
+                ] {
+            s.manda = t.copy();
+        }
+    }
+    s.arriba = not en_llaves;
+    s
+}

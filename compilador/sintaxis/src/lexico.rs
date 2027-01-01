@@ -101,6 +101,20 @@ pub fn tokenize_fichero(src: &str, fichero: u16) -> Result<(Vec<Token>, HashMap<
             i = j;
             continue;
         }
+        // `println!(…)` y `o!`, pegado a lo de antes, no es un `not`.
+        if c == '!'
+            && !starts(i, "!=")
+            && matches!(toks.last(), Some(Token { tk: Tk::Ident(_) | Tk::P(")" | "]"), .. }))
+            && !s[i - 1].is_whitespace()
+        {
+            let (mensaje, como) = if matches!(s.get(i + 1), Some('(' | '[' | '{')) {
+                ("Pacto no tiene macros", "quita el '!': para escribir en pantalla, out.print(…); un texto con datos es f\"…{x}\", y una lista, [1, 2]")
+            } else {
+                ("un '!' detrás no es nada en Pacto", "para sacar lo que hay en un Option, o.unwrap_or(v), o let Some(x) = o else { … };")
+            };
+            return Err(Diag::nuevo("E0001", "sintaxis", mensaje, Pos { linea: line, columna: col, fichero })
+                .con(vec![Arreglo::nuevo("como_en_pacto", como)]));
+        }
         for (sym, word) in WORD_OPS {
             if starts(i, sym) && !(*sym == "!" && starts(i, "!=")) {
                 return Err(Diag::nuevo("E0004", "simbolo_por_palabra", format!("Pacto escribe '{word}' en lugar de '{sym}'"),
@@ -245,7 +259,8 @@ pub fn tokenize_fichero(src: &str, fichero: u16) -> Result<(Vec<Token>, HashMap<
                 col += p.len() as u32;
             }
             None => {
-                return Err(Diag::nuevo("E0001", "sintaxis", format!("carácter inesperado {}", crate::py::repr(&c.to_string())), pos));
+                return Err(Diag::nuevo("E0001", "sintaxis", format!("carácter inesperado {}", crate::py::repr(&c.to_string())), pos)
+                    .con(signo_de_otros(c).map(|como| Arreglo::nuevo("como_en_pacto", como)).into_iter().collect()));
             }
         }
     }
@@ -254,6 +269,17 @@ pub fn tokenize_fichero(src: &str, fichero: u16) -> Result<(Vec<Token>, HashMap<
     }
     toks.push(Token { tk: Tk::Eof, pos: Pos { linea: line, columna: col, fichero } });
     Ok((toks, docs))
+}
+
+/// Para qué es en otros lenguajes un signo que Pacto no tiene, y cómo se hace aquí.
+fn signo_de_otros(c: char) -> Option<&'static str> {
+    Some(match c {
+        '#' => "un comentario empieza por //, y no hay atributos ni #include",
+        '@' => "quítalo: no hay decoradores ni atributos",
+        '$' | '`' => "un texto con datos dentro es f\"hola {nombre}\"",
+        '“' | '”' | '«' | '»' | '‘' | '’' => "las comillas de un texto son las rectas: \"…\"",
+        _ => return None,
+    })
 }
 
 /// `f"hola {nombre}"` son estos tokens: `ABRE_F`, el texto "hola ", los de la expresión, el texto "" (`Tk::Sigue`) y `CIERRA_F`.

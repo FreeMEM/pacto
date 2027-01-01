@@ -16,6 +16,7 @@ pub mod tipado;
 pub mod tipos;
 
 use pacto_sintaxis::ast::*;
+use pacto_sintaxis::costumbres::en_pacto;
 use pacto_sintaxis::{constantes, Arreglo, Diag, Pos};
 use std::collections::{HashMap, HashSet};
 use tipos::*;
@@ -24,7 +25,25 @@ use tipos::*;
 pub fn comprobar(p: &Programa, _archivo: &str) -> (Vec<Diag>, Vec<Diag>) {
     let mut c = Comprobador::new(p);
     c.run();
+    quita_consecuencias(&mut c.errores);
     (c.errores, c.avisos)
+}
+
+/// De un tipo que no existe salen errores en todo lo que lo usa. Se dice que no existe; los demás que lo nombran, no.
+fn quita_consecuencias(errores: &mut Vec<Diag>) {
+    const DICE: &str = "tipo desconocido '";
+    let faltan: HashSet<String> =
+        errores.iter().filter(|e| e.codigo == "E0702").filter_map(|e| Some(e.mensaje.strip_prefix(DICE)?.strip_suffix('\'')?.to_string())).collect();
+    if !faltan.is_empty() {
+        errores.retain(|e| !e.codigo.starts_with("E07") || e.mensaje.starts_with(DICE) || !faltan.iter().any(|n| nombra(&e.mensaje, n)));
+    }
+}
+
+/// Si `mensaje` lleva el nombre `n`, entero.
+fn nombra(mensaje: &str, n: &str) -> bool {
+    let sigue = |c: Option<&u8>| c.is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_' || *c >= 128);
+    let partes: Vec<&[u8]> = mensaje.split(n).map(str::as_bytes).collect();
+    partes.windows(2).any(|p| !sigue(p[0].last()) && !sigue(p[1].first()))
 }
 
 #[derive(Clone, Debug)]
@@ -417,7 +436,8 @@ impl<'a> Comprobador<'a> {
             if tn.args.len() != 1 || !es_llave_kind(&tn.args[0].nombre) {
                 let mut k = KEY_KINDS.to_vec();
                 k.sort();
-                self.err("E0702", "tipo_desconocido", format!("Key necesita un tipo de llave: {}", k.join(", ")), donde);
+                let como = tn.args.first().map_or(vec![], |a| en_pacto("llave", &a.nombre));
+                self.err_con("E0702", "tipo_desconocido", format!("Key necesita un tipo de llave: {}", k.join(", ")), donde, como);
             }
             return;
         }
@@ -461,7 +481,7 @@ impl<'a> Comprobador<'a> {
             return;
         }
         if !es_builtin(n) && !self.es_recurso(n) && !self.records.contains_key(n) && !self.enums.contains_key(n) && !self.refined.contains_key(n) {
-            self.err("E0702", "tipo_desconocido", format!("tipo desconocido '{n}'"), donde);
+            self.err_con("E0702", "tipo_desconocido", format!("tipo desconocido '{n}'"), donde, en_pacto("tipo", n));
         }
         let expected = match n.as_str() {
             "List" | "Option" => 1,
@@ -796,7 +816,9 @@ impl<'a> Comprobador<'a> {
             self.expect_type(&ret, &t, cola.pos, "valor devuelto");
             self.literales(cola, &ret, false);
         }
-        for (e, pos) in &f.efectos {
+        // Con errores, lo que falta por arreglar puede usarlo.
+        let bien = self.errores.len() == errores;
+        for (e, pos) in f.efectos.iter().filter(|_| bien) {
             // Una genérica declara `extern` por los recursos que le pueden dar, aunque ella no llame a C.
             if e == "extern" && !f.tipos.is_empty() {
                 continue;
@@ -808,8 +830,7 @@ impl<'a> Comprobador<'a> {
                 self.avisos.push(d);
             }
         }
-        // Con errores, lo que falta por arreglar puede usarla.
-        if self.errores.len() == errores && self.tope.is_none() {
+        if bien && self.tope.is_none() {
             for (pos, que) in std::mem::take(&mut self.ctx().sobran) {
                 let (mensaje, arreglo) = que.dice();
                 let d = self.diag("W0204", "caso_de_sobra", mensaje.into(), pos, vec![Arreglo::nuevo("quitar_caso", arreglo)]);

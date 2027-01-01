@@ -15,7 +15,8 @@ pub fn analizar(fuente: &str) -> R<Programa> {
 /// Analiza un fichero de un programa de varios: sus posiciones llevan su número.
 pub fn analizar_fichero(fuente: &str, fichero: u16) -> R<Programa> {
     let (toks, docs) = tokenize_fichero(fuente, fichero)?;
-    Parser { t: toks, i: 0, docs, no_record: false, en_contrato: false, olds: 0, empezada: None, mutables: None }.programa()
+    let mut p = Parser { t: toks, i: 0, docs, no_record: false, en_contrato: false, olds: 0, empezada: None, mutables: None };
+    p.programa().map_err(|d| crate::costumbres::aconseja(&p.t, d))
 }
 
 struct Parser {

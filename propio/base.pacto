@@ -5,6 +5,7 @@ module propio.base level 1
 
 use propio.analizador
 use propio.analizador.{Forma, Leido}
+use propio.costumbres.{en_pacto}
 use propio.lexico
 use propio.lexico.{Arreglo, arregla, con_riesgo}
 use propio.nombres
@@ -499,7 +500,18 @@ pub fn mira_tipo(c: mut Comprobador, t: U32, f: U32, guardado: Bool, dentro: Boo
             );
         }
         if args != 1 or not tipos.es_llave(ref c.t, tipos.nombre(ref c.t, tipos.arg(ref c.t, t, 0))) {
-            mal(mut c, "E0702", "Key necesita un tipo de llave: Clock, Console, FsRead, FsWrite, Listen, Run", f);
+            let arreglos = if args == 0 {
+                []
+            } else {
+                en_pacto("llave", ref texto(ref c, tipos.nombre(ref c.t, tipos.arg(ref c.t, t, 0))))
+            };
+            mal_con(
+                mut c,
+                "E0702",
+                "Key necesita un tipo de llave: Clock, Console, FsRead, FsWrite, Listen, Run",
+                f,
+                arreglos,
+            );
         }
         return ();
     }
@@ -525,7 +537,7 @@ pub fn mira_tipo(c: mut Comprobador, t: U32, f: U32, guardado: Bool, dentro: Boo
         return ();
     }
     if not tipos.es_del_sistema(ref c.t, n) and not es_tipo(ref c, n) {
-        mal(mut c, "E0702", f"tipo desconocido '{como}'", f);
+        mal_con(mut c, "E0702", f"tipo desconocido '{como}'", f, en_pacto("tipo", ref como));
     }
     let lleva = if n == c.t.s.lista or n == c.t.s.opcion { 1 }
         else if n == c.t.s.resultado { 2 }

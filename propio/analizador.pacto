@@ -6,6 +6,7 @@ module propio.analizador level 1
 // El árbol guarda lo que está escrito, no lo que quiere decir: los paréntesis, un `x += 1` o un `let … else` siguen ahí,
 // porque `pacto fmt` los tiene que volver a escribir. El de Rust los convierte al leerlos.
 
+use propio.costumbres
 use propio.lexico
 use propio.lexico.{Arreglo, Clase, Comentario, Fallo, Ficha, arregla}
 
@@ -1759,7 +1760,7 @@ pub fn analiza(fuente: ref Text) -> Result[Leido, Fallo] effects { alloc } {
     };
     cierra(mut p, Forma.Nada, 0, 0, 0);
     let _nada = p.pila.pop();
-    programa(mut p)?;
+    if let Err(e) = programa(mut p) { return Err(costumbres.aconseja(ref p.f, e)); }
     p.arbol.raiz = ultimo(ref p);
     let Analizador { f, i: _, pila: _, arbol, sin_registro: _, en_contrato: _, empezada: _, en_saca: _ } = p;
     Ok(Leido { fichas: f, comentarios, arbol })
