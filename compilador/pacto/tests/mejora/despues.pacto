@@ -40,6 +40,89 @@ fn a_saltos(l: ref List[I64], n: U64) -> Text effects { alloc } {
     f"{s} {otra} {van} {hay}"
 }
 
+// Los que suman al final de cada vuelta.
+fn hacia_delante(l: ref List[I64], n: U64, c: U8) -> Text effects { alloc } {
+    let mut s = "";
+    for i in 0..l.len() step 2 { s += f"{l[i]} "; }
+    let mut otros = 0;
+    // Se sale a medias.
+    for j in n..20 step 3 {
+        if j == 9 { break; }
+        otros += 1;
+    }
+    for k in c + 1..9 { s += f"{k};"; }
+    // Lo que queda, si no llega a cuatro.
+    for hecho in 0..l.len() step 4 {
+        let cuantos = (l.len() - hecho).min(4);
+        s += f"{l[hecho..hecho + cuantos]}";
+    }
+    // Si nadie la lee, da igual de qué tipo sea.
+    for _veces in 0..3 { s += "x"; }
+    // Un `continue` de otro bucle no estorba.
+    for m in 1..n step 2 {
+        for x in l {
+            if x == 3 { continue; }
+            s += f"{x}";
+        }
+        s += f"{m}";
+    }
+    f"{s} {otros}"
+}
+
+fn no_es_lo_mismo(l: mut List[I64], n: U64, c: U8) -> Text effects { alloc } {
+    let mut s = "";
+    // No suma lo mismo en todas las vueltas.
+    let mut i: U64 = 0;
+    while i < 9 {
+        if i == 4 {
+            i += 1;
+            continue;
+        }
+        s += f"{i}";
+        i += 2;
+    }
+    // Hace falta después.
+    let mut j: U64 = 0;
+    while j < n {
+        s += "a";
+        j += 4;
+    }
+    s += f"{j}";
+    // Cambia hasta dónde va.
+    let mut k: U64 = 0;
+    while k < l.len() {
+        if k == 2 { l.push(3); }
+        k += 2;
+    }
+    // Es un `U64`, y en el `for` sería un `I64`.
+    let mut m: U64 = 0;
+    while m < 16 {
+        s += f"{m}";
+        m += 4;
+    }
+    // Al sumar se podría pasar de 255, y en el `for` no.
+    let mut q: U8 = 0;
+    while q < c {
+        s += f"{q};";
+        q += 50;
+    }
+    // La `n` de donde sale es otra.
+    let mut r = n;
+    let n = n + 4;
+    while r < n {
+        s += f"{r}";
+        r += 3;
+    }
+    // Esta nota es de la suma.
+    let mut t: U64 = 0;
+    while t < n {
+        s += f"{t}";
+        // De dos en dos.
+        t += 2;
+    }
+    s
+}
+
 fn sin_tipo(l: ref List[I64]) -> I64 {
     let mut n: I64 = count(x > 3 for x in l);
     let m: F64 = sum(x.to_f64() for x in l if x > 3);
@@ -1087,6 +1170,9 @@ fn main(k: Key[Console]) effects { console.print, alloc } {
         k.print(f"{x}");
     }
     k.print(a_saltos(ref [5, 6, 7, 8, 9, 10], 6));
+    k.print(hacia_delante(ref [1, 2, 3, 4, 5], 4, 5));
+    let mut unos = [1, 2, 3];
+    k.print(no_es_lo_mismo(mut unos, 5, 120));
     for n in 0..3 {
         let mut b = Bolsa { sale: [], entra: [1, 2, 3, 4], dicen: [], filas: [[], []], va: n };
         mete_varios(mut b, n * 300);
