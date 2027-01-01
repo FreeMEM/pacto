@@ -6,6 +6,9 @@ use propio.analizador
 use propio.analizador.{Forma}
 use propio.base.{
     Comprobador,
+    Sobra,
+    Sobrante,
+    aviso,
     base_de,
     con_puntos,
     cuantos,
@@ -294,13 +297,151 @@ fn faltan(
     }
 }
 
+/// Los números de unos patrones, de cuál a cuál.
+fn tramos(c: ref Comprobador, pats: ref List[U32]) -> List[Tramo] effects { alloc } {
+    let mut da: List[Tramo] = [];
+    for p in pats { if let Some(x) = tramo(ref c, p) { da.push(x); } }
+    da
+}
+
+/// Si entre todos cubren `x`.
+fn llenan(son: ref List[Tramo], x: ref Tramo) -> Bool {
+    let mut desde = x.de.copy();
+    let mut avanza = true;
+    while avanza {
+        if enteros.menor(ref x.a, ref desde) { return true; }
+        avanza = false;
+        for s in son {
+            if enteros.menor(ref desde, ref s.de) or enteros.menor(ref s.a, ref desde) { continue; }
+            if not enteros.menor(ref s.a, ref x.a) { return true; }
+            desde = siguiente(ref s.a);
+            avanza = true;
+        }
+    }
+    false
+}
+
+/// Si a `p` no le queda nada con lo que encajar después de `antes`, que son sueltos; `son`, los números que hay entre ellos. De
+/// lo que lleva varias cosas solo se mira si uno de antes lo cubre entero.
+fn cubierto(c: mut Comprobador, antes: ref List[U32], son: ref List[Tramo], p: U32, t: U32) -> Bool effects { alloc } {
+    for a in antes { if para_todo(ref c, a) { return true; } }
+    match forma(ref c, p) {
+        Forma.PatronComodin | Forma.PatronNombre => {
+            let mut que_faltan: List[Text] = [];
+            faltan(mut c, ref antes, t, ref "", 0, mut que_faltan);
+            que_faltan.is_empty()
+        },
+        Forma.PatronVarios => {
+            for k in 0..cuantos(ref c, p) {
+                let x = hijo(ref c, p, k);
+                if not cubierto(mut c, ref antes, ref son, x, t) { return false; }
+            }
+            true
+        },
+        Forma.PatronVariante => {
+            let suya = variante(ref c, p);
+            let lleva = cuantos(ref c, p);
+            let mut primeros: List[U32] = [];
+            for a in antes {
+                if forma(ref c, a) != Forma.PatronVariante or variante(ref c, a) != suya { continue; }
+                if lleva == 0 { return true; }
+                if lleva == 1 {
+                    sueltos(ref c, hijo(ref c, a, 0), mut primeros);
+                    continue;
+                }
+                let mut todo = true;
+                for k in 0..lleva {
+                    let mut uno: List[U32] = [];
+                    sueltos(ref c, hijo(ref c, a, k), mut uno);
+                    let suyos = tramos(ref c, ref uno);
+                    let x = hijo(ref c, p, k);
+                    if not cubierto(mut c, ref uno, ref suyos, x, 0) {
+                        todo = false;
+                        break;
+                    }
+                }
+                if todo { return true; }
+            }
+            if lleva != 1 { return false; }
+            let suyo = lo_de_dentro(mut c, p, t);
+            let suyos = tramos(ref c, ref primeros);
+            let x = hijo(ref c, p, 0);
+            cubierto(mut c, ref primeros, ref suyos, x, suyo)
+        },
+        _ => {
+            if let Some(x) = tramo(ref c, p) { return llenan(ref son, ref x); }
+            let como = ref c.l.fichas[ficha(ref c, p)].texto;
+            for a in antes {
+                if forma(ref c, a) == forma(ref c, p) and c.l.fichas[ficha(ref c, a)].texto == como { return true; }
+            }
+            false
+        },
+    }
+}
+
+/// El tipo de lo que lleva la variante de un patrón, si lleva una sola cosa. 0 si no se sabe.
+fn lo_de_dentro(c: mut Comprobador, p: U32, t: U32) -> U32 effects { alloc } {
+    let b = base_de(mut c, t);
+    let mut como = "";
+    let suya = variante(ref c, p);
+    let Some(todos) = entre_cuales(mut c, ref [p], b, mut como) else { return 0; };
+    for x in todos { if x.nombre == suya { return x.primero; } }
+    0
+}
+
+/// W0204: los casos a los que no se llega nunca. Lo que hay que decir se dice al acabar la función, si no tiene errores.
+fn mira_lo_que_sobra(c: mut Comprobador, n: U32, t: U32) effects { alloc } {
+    let mut antes: List[U32] = [];
+    let mut son: List[Tramo] = [];
+    for k in 1..cuantos(ref c, n) {
+        let p = hijo(ref c, hijo(ref c, n, k), 0);
+        // El de un `if let`, un `while let` o un `let … else`, que nadie ha escrito, no está en un `_`.
+        if forma(ref c, p) == Forma.PatronComodin and c.l.fichas[ficha(ref c, p)].texto != "_" { continue; }
+        let mut suyos: List[U32] = [];
+        sueltos(ref c, p, mut suyos);
+        let mut sobran: List[Sobrante] = [];
+        for x in suyos {
+            if cubierto(mut c, ref antes, ref son, x, t) {
+                sobran.push(Sobrante { ficha: ficha(ref c, x), que: Sobra.Trozo });
+            }
+            antes.push(x);
+            if let Some(y) = tramo(ref c, x) { son.push(y); }
+        }
+        if sobran.len() == suyos.len() {
+            let que = if para_todo(ref c, p) { Sobra.Resto } else { Sobra.Caso };
+            sobran = [Sobrante { ficha: ficha(ref c, p), que }];
+        }
+        for x in sobran { if not c.d.sobran.contains(x) { c.d.sobran.push(x.copy()); } }
+    }
+}
+
+/// Avisa de los casos de una función a los que no se llega nunca.
+pub fn avisa(c: mut Comprobador) effects { alloc } {
+    for x in c.d.sobran.copy() {
+        let mensaje = match x.que {
+            Sobra.Resto => "este caso no hace falta: los de antes ya lo cubren todo",
+            Sobra.Caso => "a este caso no se llega nunca: lo suyo ya lo cubren los de antes",
+            Sobra.Trozo => "esto no encaja nunca: ya lo cubre lo de antes",
+        };
+        let ayuda = match x.que {
+            Sobra.Resto => "quítalo",
+            Sobra.Caso => "quítalo, o ponlo delante de ellos",
+            Sobra.Trozo => "quítalo del caso",
+        };
+        aviso(mut c, "W0204", mensaje, x.ficha, arregla("quitar_caso", ayuda));
+    }
+}
+
 /// E0601: un `match` cubre todos los valores. `t`: el tipo de lo que mira.
 pub fn mira_casos(c: mut Comprobador, n: U32, t: U32) effects { alloc } {
     let mut pats: List[U32] = [];
     for k in 1..cuantos(ref c, n) { pats.push(hijo(ref c, hijo(ref c, n, k), 0)); }
     let mut que_faltan: List[Text] = [];
     faltan(mut c, ref pats, t, ref "", 0, mut que_faltan);
-    if que_faltan.is_empty() { return; }
+    if que_faltan.is_empty() {
+        mira_lo_que_sobra(mut c, n, t);
+        return;
+    }
     let f = ficha(ref c, n);
     if que_faltan[0] == "_" {
         mal_con(

@@ -84,6 +84,8 @@ pub(crate) struct FnCtx {
     pub bucles: Vec<Bucle>,
     /// Variables que un `for` está recorriendo: no se cambian dentro del bucle (E0505).
     pub recorridas: Vec<u64>,
+    /// Los casos a los que no se llega nunca.
+    pub sobran: Vec<(Pos, patrones::Sobra)>,
     pub prestadas: Vec<Prestada>,
     /// Lo que se comprueba ahora es el principio de un lugar más largo, que ya se ha mirado entero.
     pub en_lugar: bool,
@@ -136,6 +138,7 @@ impl FnCtx {
             moved: HashSet::new(),
             bucles: vec![],
             recorridas: vec![],
+            sobran: vec![],
             prestadas: vec![],
             en_lugar: false,
             miradas: vec![],
@@ -676,6 +679,11 @@ impl<'a> Comprobador<'a> {
         }
         // Con errores, lo que falta por arreglar puede usarla.
         if self.errores.len() == errores {
+            for (pos, que) in std::mem::take(&mut self.ctx().sobran) {
+                let (mensaje, arreglo) = que.dice();
+                let d = self.diag("W0204", "caso_de_sobra", mensaje.into(), pos, vec![Arreglo::nuevo("quitar_caso", arreglo)]);
+                self.avisos.push(d);
+            }
             for x in sobra::sobra(f) {
                 let (codigo, tipo, arreglo) = if x.entera { ("W0202", "variable_sin_usar", "quitar_variable") } else { ("W0203", "mut_de_mas", "quitar_mut") };
                 let d = self.diag(codigo, tipo, x.mensaje, x.pos, vec![Arreglo::nuevo(arreglo, x.arreglo)]);

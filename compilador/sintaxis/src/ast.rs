@@ -383,6 +383,8 @@ pub struct Brazo {
     pub patron: Patron,
     pub cuerpo: Expr,
     pub pos: Pos,
+    /// El de `_` de un `if let`, un `while let` o un `let … else`, que nadie ha escrito.
+    pub puesto: bool,
 }
 
 #[derive(Debug, Clone)]

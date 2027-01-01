@@ -6,6 +6,27 @@ use crate::Comprobador;
 use pacto_sintaxis::ast::*;
 use pacto_sintaxis::{Arreglo, Pos};
 
+/// Lo que sobra en un `match`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Sobra {
+    /// El de `_` o un nombre, cuando los de antes ya los cubren todos.
+    Resto,
+    Caso,
+    /// Uno de los de `a | b`.
+    Trozo,
+}
+
+impl Sobra {
+    /// Lo que se avisa y cómo se arregla.
+    pub fn dice(self) -> (&'static str, &'static str) {
+        match self {
+            Sobra::Resto => ("este caso no hace falta: los de antes ya lo cubren todo", "quítalo"),
+            Sobra::Caso => ("a este caso no se llega nunca: lo suyo ya lo cubren los de antes", "quítalo, o ponlo delante de ellos"),
+            Sobra::Trozo => ("esto no encaja nunca: ya lo cubre lo de antes", "quítalo del caso"),
+        }
+    }
+}
+
 fn irrefutable(p: &Patron) -> bool {
     match &p.k {
         PatronK::Wild | PatronK::Bind(_) => true,
@@ -231,11 +252,69 @@ impl<'a> Comprobador<'a> {
         vec![format!("{prefix}_")]
     }
 
+    /// Si a `p` no le queda nada con lo que encajar después de `antes`. De lo que lleva varias cosas solo se mira si uno de
+    /// antes lo cubre entero.
+    fn cubierto(&self, antes: &[&Patron], p: &Patron, t: &T) -> bool {
+        if antes.iter().any(|a| irrefutable(a)) {
+            return true;
+        }
+        match &p.k {
+            PatronK::Wild | PatronK::Bind(_) => self.missing_cases(antes, "", t).is_empty(),
+            PatronK::Varios(v) => v.iter().all(|x| self.cubierto(antes, x, t)),
+            PatronK::Variant { enumeracion, nombre, subs } => {
+                let suyos = antes.iter().filter_map(|a| match &a.k {
+                    PatronK::Variant { nombre: n, subs, .. } if n == nombre => Some(subs),
+                    _ => None,
+                });
+                let Some(sub) = subs.first() else { return suyos.count() > 0 };
+                if subs.len() > 1 {
+                    return suyos.into_iter().any(|s| s.iter().zip(subs).all(|(a, x)| {
+                        let mut uno_a_uno = Vec::new();
+                        sueltos(a, &mut uno_a_uno);
+                        self.cubierto(&uno_a_uno, x, &None)
+                    }));
+                }
+                let mut primeros = Vec::new();
+                suyos.filter_map(|s| s.first()).for_each(|s| sueltos(s, &mut primeros));
+                let suyo = self.variant_fields(enumeracion.as_deref(), nombre, &self.base_of(t)).and_then(|f| f.into_iter().next()).flatten();
+                self.cubierto(&primeros, sub, &suyo)
+            }
+            _ => match p.tramo() {
+                Some((de, a)) => huecos(antes, de, a).is_empty(),
+                None => antes.iter().any(|x| matches!((&x.k, &p.k), (PatronK::Lit(x), PatronK::Lit(p)) if x == p)),
+            },
+        }
+    }
+
+    /// W0204: los casos a los que no se llega nunca. Lo que hay que decir se dice al acabar la función, si no tiene errores.
+    fn de_sobra(&mut self, brazos: &[Brazo], t: &T) {
+        let mut antes = Vec::new();
+        for b in brazos.iter().filter(|b| !b.puesto) {
+            let mut suyos = Vec::new();
+            sueltos(&b.patron, &mut suyos);
+            let mut sobran = Vec::new();
+            for p in &suyos {
+                if self.cubierto(&antes, p, t) {
+                    sobran.push((p.pos, Sobra::Trozo));
+                }
+                antes.push(*p);
+            }
+            if sobran.len() == suyos.len() {
+                sobran = vec![(b.patron.pos, if irrefutable(&b.patron) { Sobra::Resto } else { Sobra::Caso })];
+            }
+            for x in sobran {
+                if !self.ctx().sobran.contains(&x) {
+                    self.ctx().sobran.push(x);
+                }
+            }
+        }
+    }
+
     pub(crate) fn exhaustive(&mut self, brazos: &[Brazo], t: &T, pos: Pos) {
         let pats: Vec<&Patron> = brazos.iter().map(|b| &b.patron).collect();
         let missing = self.missing_cases(&pats, "", t);
         if missing.is_empty() {
-            return;
+            return self.de_sobra(brazos, t);
         }
         let clean: Vec<String> = missing.iter()
             .map(|m| format!("{m}{}", ")".repeat(m.matches('(').count() - m.matches(')').count())))

@@ -65,6 +65,15 @@ pub type Enumerado {
     variantes: List[Variante],
 }
 
+/// Lo que sobra en un `match`: el de `_` o un nombre cuando los de antes ya los cubren todos, un caso, o uno de los de `a | b`.
+pub enum Sobra { Resto, Caso, Trozo }
+
+/// Un caso al que no se llega nunca.
+pub type Sobrante {
+    ficha: U32,
+    que: Sobra,
+}
+
 /// Una variable que mira una parte de una expresión.
 pub type Mirada {
     var: U32,
@@ -123,6 +132,8 @@ pub type Donde {
     /// Las que ya se han entregado, y las que un `for` está recorriendo.
     idas: List[U32],
     recorridas: List[U32],
+    /// Los casos a los que no se llega nunca.
+    sobran: List[Sobrante],
     prestadas: List[Prestada],
     /// Si lo que se comprueba ahora es el principio de un lugar más largo, que ya se ha mirado entero.
     en_lugar: Bool,
@@ -333,6 +344,7 @@ pub fn fuera() -> Donde {
         bloques: [],
         idas: [],
         recorridas: [],
+        sobran: [],
         prestadas: [],
         en_lugar: false,
         miradas: [],
