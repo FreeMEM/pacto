@@ -59,7 +59,7 @@ impl Gen<'_> {
         }
     }
 
-    fn tam_estructura(&self, ts: &[TN]) -> (u64, u64) {
+    pub(crate) fn tam_estructura(&self, ts: &[TN]) -> (u64, u64) {
         let (mut off, mut al) = (0, 1);
         for t in ts {
             let (s, a) = self.tam(t);

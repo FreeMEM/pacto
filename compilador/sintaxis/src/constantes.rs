@@ -2,14 +2,15 @@
 //! completos, y `modulos.rs` pone ese número, ya con su tipo, en cada sitio que la usa.
 //!
 //! Las cuentas entre enteros se hacen exactas, del menor I64 al mayor U64, y las de decimales, en F64: el tipo de la
-//! constante solo dice dónde tiene que caber el resultado. Un registro, un caso de una enumeración y una lista de ellos se
-//! quedan como están escritos, con las cuentas de dentro hechas: los mira el comprobador. En Pacto es
+//! constante solo dice dónde tiene que caber el resultado. Un registro, un caso de una enumeración, con sus datos o sin
+//! ellos, y una lista de ellos se quedan como están escritos, con las cuentas de dentro hechas: los mira el comprobador. En Pacto es
 //! `propio/constantes.pacto`.
 
 use crate::ast::*;
 use crate::formato::fmt_tipo;
 use crate::{Arreglo, Diag, Pos};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// Los elementos que lleva un `Array` como mucho: los mismos que en la pila (`comprobar/src/tipos.rs`).
 pub const TOPE_DE_ARRAY: u64 = 65536;
@@ -20,6 +21,8 @@ pub(crate) type Constantes = HashMap<String, Hecha>;
 pub(crate) struct Hecha {
     pub tipo: Tipo,
     vale: Vale,
+    /// De una `List`, ella escrita: la misma en todos sus usos.
+    una: Option<Arc<Expr>>,
 }
 
 #[derive(Debug, Clone)]
@@ -30,8 +33,9 @@ enum Vale {
     Texto(String),
     /// Lo de un `Array` o una `List`, cada uno ya en su tipo.
     Lista(Vec<Vale>),
-    /// Un registro, un caso de una enumeración o una lista de ellos: lo escrito, con las cuentas hechas.
-    Compuesta(Expr),
+    /// Un registro, un caso de una enumeración o una lista de ellos: lo escrito, con las cuentas hechas. Es el mismo en todos
+    /// sus usos.
+    Compuesta(Arc<Expr>),
 }
 
 impl Vale {
@@ -44,9 +48,8 @@ impl Vale {
             Vale::Lista(_) => "una lista",
             Vale::Compuesta(e) => match &e.escrito().k {
                 ExprK::List(_) => "una lista de otra cosa",
-                ExprK::Field { .. } => "un caso de una enumeración",
                 ExprK::RecordLit { .. } => "un registro",
-                _ => "otra cosa",
+                _ => "un caso de una enumeración",
             },
         }
     }
@@ -62,9 +65,14 @@ impl Vale {
             Vale::Bool(b) => ExprK::Bool(*b),
             Vale::Texto(s) => ExprK::Str(s.clone()),
             Vale::Lista(v) => ExprK::List(v.iter().map(|x| x.escrita(pos)).collect()),
-            Vale::Compuesta(e) => return e.clone(),
+            Vale::Compuesta(e) => return (**e).clone(),
         };
         Expr { k, pos }
+    }
+
+    /// Lo mismo, para un `ExprK::Cte`.
+    fn en_uso(&self, pos: Pos) -> Arc<Expr> {
+        if let Vale::Compuesta(e) = self { e.clone() } else { Arc::new(self.escrita(pos)) }
     }
 }
 
@@ -90,8 +98,8 @@ impl Hecha {
     }
 
     /// Su valor, como si se hubiera escrito en `pos`.
-    pub fn escrita(&self, pos: Pos) -> Expr {
-        self.vale.escrita(pos)
+    pub fn escrita(&self, pos: Pos) -> Arc<Expr> {
+        self.una.clone().unwrap_or_else(|| self.vale.en_uso(pos))
     }
 }
 
@@ -124,7 +132,9 @@ pub(crate) fn calcula(todas: Vec<(String, Constante, bool)>, errores: &mut Vec<D
     let mut da = HashMap::new();
     for n in orden {
         if let Some(vale) = c.de(&n) {
-            da.insert(n.clone(), Hecha { tipo: c.suyas[&n].tipo.clone(), vale });
+            let suya = &c.suyas[&n];
+            let una = (suya.tipo.nombre == "List").then(|| vale.en_uso(suya.valor.pos));
+            da.insert(n.clone(), Hecha { tipo: suya.tipo.clone(), vale, una });
         }
     }
     da
@@ -150,14 +160,21 @@ fn es_suelto(t: &Tipo) -> bool {
 
 /// Por qué no vale un tipo.
 pub fn no_es_constante(t: &Tipo) -> String {
-    format!("una constante es un número, un Bool, un Text, un registro, un caso sin datos de una enumeración o una lista de ellos, y {} no lo es", fmt_tipo(t))
+    format!("una constante es un número, un Bool, un Text, un registro, un caso de una enumeración, un Option, un Result o una lista de ellos, y {} no lo es", fmt_tipo(t))
+}
+
+/// Lo que hay en `pos` no se sabe hasta ejecutar.
+pub fn no_se_calcula(pos: Pos) -> Diag {
+    Diag::nuevo("E0713", "valor_de_constante", "el valor de una constante se calcula al compilar, y esto no se puede", pos)
+        .con(vec![Arreglo::nuevo("escribir_valor", "usa números, textos, true, false, otras constantes y cuentas entre ellos (+ - * / % << >> & | ^)")])
 }
 
 /// Si puede ir dentro de una constante que no es solo números y textos. De un nombre, el comprobador dirá si es un registro.
 fn va_dentro(t: &Tipo) -> bool {
     match &t.args[..] {
         [] => !["()", "List", "Array", "Option", "Result", "Key", "CPtr"].contains(&t.nombre.as_str()),
-        [x] => t.nombre == "List" && va_dentro(x),
+        [x] => (t.nombre == "List" || t.nombre == "Option") && va_dentro(x),
+        [x, y] => t.nombre == "Result" && va_dentro(x) && va_dentro(y),
         _ => false,
     }
 }
@@ -195,7 +212,7 @@ impl Calcula<'_> {
         } else if let ("List", [t]) = (c.tipo.nombre.as_str(), &c.tipo.args[..]) && (es_suelto(t) || es_texto(t)) {
             self.tabla(&quien, &t.nombre, None, &c.valor)
         } else if es_compuesta(&c.tipo) {
-            self.compuesta(&c.valor).map(Vale::Compuesta)
+            self.compuesta(&c.valor).map(|e| Vale::Compuesta(Arc::new(e)))
         } else {
             let a = match &c.tipo.args[..] {
                 [t, _] if c.tipo.nombre == "Array" && es_texto(t) => vec![Arreglo::nuevo("usar_lista", "escribe List[Text]")],
@@ -268,13 +285,26 @@ impl Calcula<'_> {
                 ExprK::RecordLit { nombre: nombre.clone(), campos: suyos.into_iter().collect::<Option<_>>()? }
             }
             ExprK::Field { base, .. } if matches!(&base.k, ExprK::Var(n) if !self.suyas.contains_key(n)) => e.k.clone(),
+            ExprK::Var(n) if n == "None" => e.k.clone(),
+            ExprK::Method { recv, nombre, args } if e.con_datos().is_some_and(|(en, ..)| !self.suyas.contains_key(en)) => {
+                ExprK::Method { recv: recv.clone(), nombre: nombre.clone(), args: self.datos(args)? }
+            }
+            ExprK::Call { callee, args } if e.con_datos().is_some_and(|(en, ..)| !self.suyas.contains_key(en)) => {
+                ExprK::Call { callee: callee.clone(), args: self.datos(args)? }
+            }
             ExprK::Var(n) if self.suyas.contains_key(n) => match self.de(n)? {
-                v @ (Vale::Lista(_) | Vale::Compuesta(_)) => ExprK::Cte { nombre: n.clone(), tipo: self.suyas[n].tipo.clone(), valor: Box::new(v.escrita(e.pos)) },
+                v @ (Vale::Lista(_) | Vale::Compuesta(_)) => ExprK::Cte { nombre: n.clone(), tipo: self.suyas[n].tipo.clone(), valor: v.en_uso(e.pos) },
                 v => return Some(v.escrita(e.pos)),
             },
             _ => return Some(self.vale(e)?.0.escrita(e.pos)),
         };
         Some(Expr { k, pos: e.pos })
+    }
+
+    /// Los datos de un caso de una enumeración.
+    fn datos(&mut self, args: &[Arg]) -> Option<Vec<Arg>> {
+        let suyos: Vec<_> = args.iter().map(|a| Some(Arg { modo: a.modo, expr: self.compuesta(&a.expr)?, pos: a.pos })).collect();
+        suyos.into_iter().collect()
     }
 
     /// Lo que vale, en el tipo `t`, el que se le ha escrito.
@@ -370,8 +400,7 @@ impl Calcula<'_> {
                 Some((v, ea && eb))
             }
             _ => {
-                self.errores.push(Diag::nuevo("E0713", "valor_de_constante", "el valor de una constante se calcula al compilar, y esto no se puede", e.pos)
-                    .con(vec![Arreglo::nuevo("escribir_valor", "usa números, textos, true, false, otras constantes y cuentas entre ellos (+ - * / % << >> & | ^)")]));
+                self.errores.push(no_se_calcula(e.pos));
                 None
             }
         }

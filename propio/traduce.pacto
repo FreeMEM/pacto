@@ -1394,14 +1394,15 @@ fn mirando(r: mut Traductor, n: U32) effects { alloc } {
     if forma(ref r.t.c, n) == Forma.Cte { cte(mut r, n, ficha(ref r.t.c, n)); } else { expresion(mut r, n); }
 }
 
-/// Si es una constante que se hace una vez: una tabla o un registro.
+/// Si es una constante que se hace una vez: una tabla, un registro o un caso con datos.
 fn es_una_sola(r: ref Traductor, n: U32) -> Bool {
-    forma(ref r.t.c, base.sin_constante(ref r.t.c, n)) in [Forma.Elementos, Forma.RegistroDado]
+    forma(ref r.t.c, base.sin_constante(ref r.t.c, n))
+        in [Forma.Elementos, Forma.RegistroDado, Forma.Llamada, Forma.Metodo]
 }
 
 /// Lo que vale una constante. Una tabla o un registro se hace una vez.
 fn cte(r: mut Traductor, n: U32, f: U32) effects { alloc } {
-    let tipo = hijo(ref r.t.c, n, 0);
+    let tipo = base.tipo_en(mut r.t.c, hijo(ref r.t.c, n, 0));
     if not es_una_sola(ref r, n) {
         let v = valor_fijo(mut r, n, tipo);
         constante(mut r, v, f);
@@ -1419,12 +1420,12 @@ fn cte(r: mut Traductor, n: U32, f: U32) effects { alloc } {
     r.tablas.push(Liga { nombre: x, hueco: r.da.constantes.len() - 1 });
 }
 
-/// Lo que vale una constante, o una parte de ella, cuyo tipo está escrito en el nodo `tipo`.
+/// Lo que vale una constante de ese tipo, o una parte de ella.
 fn valor_fijo(r: mut Traductor, n: U32, tipo: U32) -> Valor effects { alloc } {
     let x = base.sin_constante(ref r.t.c, n);
     match forma(ref r.t.c, x) {
         Forma.Elementos => {
-            let uno = hijo(ref r.t.c, tipo, 0);
+            let uno = tipos.arg(ref r.t.c.t, tipo, 0);
             let suyos: List[Valor] = [valor_fijo(mut r, hijo(ref r.t.c, x, k), uno) for k in 0..cuantos(ref r.t.c, x)];
             valores.de_lista(mut r.m, suyos)
         },
@@ -1433,19 +1434,27 @@ fn valor_fijo(r: mut Traductor, n: U32, tipo: U32) -> Valor effects { alloc } {
             let campos = base.campos_de(ref r.t.c, base.declarada(ref r.t.c, nombre));
             let como: List[U32] = [base.nombre_de(mut r.t.c, c) for c in campos];
             let forma_suya = valores.forma(mut r.m, nombre, ref como);
-            let dados = tipador.en_sus_campos(mut r.t.c, x);
-            let suyos: List[Valor] = [valor_fijo(mut r, dado, hijo(ref r.t.c, campos[k], 0)) for k, dado in dados];
+            let mut suyos: List[Valor] = [];
+            for k, dado in tipador.en_sus_campos(mut r.t.c, x) {
+                let suyo = base.tipo_en(mut r.t.c, hijo(ref r.t.c, campos[k], 0));
+                suyos.push(valor_fijo(mut r, dado, suyo));
+            }
             valores.de_registro(mut r.m, forma_suya, suyos)
         },
         Forma.Miembro => {
-            let en = base.nombre_de(mut r.t.c, hijo(ref r.t.c, x, 0));
             let cual = base.nombre_del_dato(mut r.t.c, x);
-            valores.variante(mut r.m, en, cual, [])
+            valores.variante(mut r.m, tipos.nombre(ref r.t.c.t, tipo), cual, [])
         },
-        _ => {
-            let de_32 = escribe_ficha(ref r, tipo) == "F32";
-            numero_de(mut r, x, de_32)
+        Forma.Variable => valores.nada(ref r.m),
+        Forma.Llamada | Forma.Metodo => {
+            let cual = base.nombre_del_caso(mut r.t.c, x);
+            let mut suyos: List[Valor] = [];
+            for k, suyo in tipador.del_caso(mut r.t, x, tipo).tipos {
+                suyos.push(valor_fijo(mut r, hijo(ref r.t.c, hijo(ref r.t.c, x, k + 1), 0), suyo));
+            }
+            valores.variante(mut r.m, tipos.nombre(ref r.t.c.t, tipo), cual, suyos)
         },
+        _ => numero_de(mut r, x, tipo == r.t.c.t.b.f32),
     }
 }
 

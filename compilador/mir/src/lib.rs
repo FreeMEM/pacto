@@ -102,7 +102,7 @@ pub enum Valor {
     Texto(String),
     Concat(Op, Op),
     Lista(TN, Vec<Op>),
-    /// La dirección de una `List` o un registro constantes (`TPrograma::fijas`), para una variable `Puntero`.
+    /// La dirección de una constante que es una lista, un registro o un caso (`TPrograma::fijas`), para una variable `Puntero`.
     Fija(usize),
     /// Una `List` escrita que nadie cambia ni entrega (`aprovechar`): su memoria es del programa y no se suelta.
     ListaFija(TN, Vec<Fijo>),

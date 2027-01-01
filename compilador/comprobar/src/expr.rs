@@ -142,10 +142,11 @@ impl<'a> Comprobador<'a> {
             ExprK::Extremo => Some(ty("U64")),
             ExprK::Var(n) => self.x_var(n, e.pos, consume, returning),
             ExprK::Cte { tipo, .. } => {
-                if consume && e.es_fija() && !self.ctx().constante {
+                let t = Some(from_node(tipo));
+                if consume && e.es_fija() && !e.es_sin_datos() && !self.ctx().constante && !self.is_copy(&t) {
                     self.copia_escondida(e, "una constante no se entrega");
                 }
-                Some(from_node(tipo))
+                t
             }
             ExprK::Ref(x) => {
                 if !self.ctx().ref_ok {

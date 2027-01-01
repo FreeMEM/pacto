@@ -183,11 +183,11 @@ pub enum Fijo {
     Lista(Vec<Fijo>),
     /// Sus campos, en el orden de la declaración.
     Registro(Vec<Fijo>),
-    /// Cuál de la enumeración: no lleva datos.
-    Caso(usize),
+    /// Cuál de la enumeración, el `Option` o el `Result`, y lo que lleva.
+    Caso(usize, Vec<Fijo>),
 }
 
-/// Una constante que es una `List` o un registro.
+/// Una constante que es una `List`, un registro o un caso de una enumeración.
 #[derive(Clone, Debug)]
 pub struct Fija {
     pub nombre: String,
@@ -1396,12 +1396,22 @@ impl<'p> Tipador<'p> {
                 let t = self.tn(&c.tipo);
                 self.fijo(x, &t)
             }).collect()),
-            (ExprK::Field { nombre, .. }, TN::Enum(n)) => Fijo::Caso(self.enums[n].iter().position(|v| v.0 == *nombre).expect("uno de sus casos")),
-            _ => unreachable!("una constante lleva valores escritos"),
+            (ExprK::Field { nombre, .. }, TN::Enum(n)) => Fijo::Caso(self.enums[n].iter().position(|v| v.0 == *nombre).expect("uno de sus casos"), vec![]),
+            (ExprK::Var(_), _) => Fijo::Caso(0, vec![]),
+            _ => {
+                let (_, nombre, args) = e.con_datos().expect("una constante lleva valores escritos");
+                let (cual, suyos) = match ty {
+                    TN::Opt(t) => (1, vec![(**t).clone()]),
+                    TN::Res(a, _) if nombre == "Ok" => (0, vec![(**a).clone()]),
+                    TN::Res(_, b) => (1, vec![(**b).clone()]),
+                    t => self.variante_de(&t.nombre(), nombre).expect("uno de sus casos"),
+                };
+                Fijo::Caso(cual, args.iter().zip(&suyos).map(|(a, t)| self.fijo(&a.expr, t)).collect())
+            }
         }
     }
 
-    /// La variable que es la constante `n`, una `List` o un registro, en esta función.
+    /// La variable que es la constante `n`, una `List`, un registro o un caso, en esta función.
     fn fija(&mut self, n: &str, tipo: &Tipo, valor: &Expr, pos: Pos) -> usize {
         let ty = self.tn(tipo);
         let cual = self.fijas.iter().position(|f| f.nombre == n).unwrap_or_else(|| {
@@ -1552,16 +1562,18 @@ impl<'p> Tipador<'p> {
             ExprK::Str(s) => self.mk(TK::Str(s.clone()), TN::Text, pos),
             ExprK::Bool(b) => self.mk(TK::Bool(*b), TN::Bool, pos),
             ExprK::Unit | ExprK::Extremo => self.mk(TK::Unit, TN::Unit, pos),
-            ExprK::Cte { nombre, tipo, valor } if e.es_fija() => {
+            ExprK::Cte { nombre, tipo, valor } if e.es_fija() && !(consume && e.es_sin_datos()) => {
                 let id = self.fija(nombre, tipo, valor, pos);
                 let ty = self.locales[id].ty.clone();
-                self.mk(TK::Local(id, if consume { Uso::Copia } else { Uso::Lee }), ty, pos)
+                self.mk(TK::Local(id, if consume && !self.es_copia(&ty) { Uso::Copia } else { Uso::Lee }), ty, pos)
             }
             ExprK::Cte { tipo, valor, .. } => {
                 let t = self.tn(tipo);
-                // Aunque haya una variable que se llame como la enumeración.
-                if let ExprK::Field { nombre, .. } = &valor.escrito().k {
-                    return self.constructor(&tipo.nombre, nombre, &[], Some(&t), pos);
+                match &valor.escrito().k {
+                    // Aunque haya una variable que se llame como la enumeración.
+                    ExprK::Field { nombre, .. } => return self.constructor(&tipo.nombre, nombre, &[], Some(&t), pos),
+                    ExprK::Var(_) => return self.mk(TK::Variante(0, vec![]), t, pos),
+                    _ => {}
                 }
                 self.expr_sin(valor, Some(&t), consume, returning)
             }

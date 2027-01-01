@@ -419,7 +419,7 @@ impl Resolver<'_> {
     /// Lo que vale la constante `n`, si lo es, escrito en `pos`.
     fn valor_de(&self, n: &str, pos: Pos) -> Option<ExprK> {
         let c = self.constantes?.get(n)?;
-        Some(ExprK::Cte { nombre: n.to_string(), tipo: c.tipo.clone(), valor: Box::new(c.escrita(pos)) })
+        Some(ExprK::Cte { nombre: n.to_string(), tipo: c.tipo.clone(), valor: c.escrita(pos) })
     }
 
     fn item(&mut self, it: &mut Item) {

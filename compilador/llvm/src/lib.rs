@@ -99,7 +99,7 @@ pub(crate) struct Gen<'m> {
     cadenas: HashMap<Vec<u8>, usize>,
     /// Los `Array` de números escritos que no cambian: su tipo y sus valores.
     tablas: HashMap<String, usize>,
-    /// Las `List` y los registros constantes que ya están puestos. De una lista, dónde están sus elementos y cuántos son.
+    /// Las constantes que son una lista, un registro o un caso y ya están puestas. De una lista, dónde están sus elementos y cuántos son.
     fijas: HashMap<usize, Option<(String, usize)>>,
     pub globales: String,
     pub intrinsecos: BTreeSet<String>,
@@ -125,18 +125,52 @@ impl<'m> Gen<'m> {
         if son.is_empty() {
             return "null".into();
         }
-        let suyos = self.seguidos(son.iter().map(|x| (el, x)));
-        let et = self.ty(el);
-        self.tabla(format!("[{} x {et}] [{suyos}]", son.len()))
+        let (t, x) = self.iguales(el, son);
+        self.tabla(format!("{t} {x}"))
     }
 
-    /// Unos valores que no cambian, cada uno con su tipo delante.
-    fn seguidos<'a>(&mut self, son: impl Iterator<Item = (&'a TN, &'a Fijo)>) -> String {
-        son.map(|(t, x)| format!("{} {}", self.ty(t), self.fijo(t, x))).collect::<Vec<_>>().join(", ")
+    /// Unos valores seguidos, todos de tipo `el`, y de qué tipo son juntos: un Array, o una estructura si alguno cambia el suyo.
+    fn iguales(&mut self, el: &TN, son: &[Fijo]) -> (String, String) {
+        let (tipos, valores, cambia) = self.seguidos(son.iter().map(|x| (el, x)));
+        if cambia { (format!("{{ {tipos} }}"), format!("{{ {valores} }}")) } else { (format!("[{} x {}]", son.len(), self.ty(el)), format!("[{valores}]")) }
     }
 
-    /// Un valor de tipo `t` que no cambia, escrito. Un texto y una lista llevan `cap` 0: su memoria es del programa.
-    fn fijo(&mut self, t: &TN, x: &Fijo) -> String {
+    /// Unos valores que no cambian: sus tipos, ellos con su tipo delante, y si alguno es de otro tipo que el suyo.
+    fn seguidos<'a>(&mut self, son: impl Iterator<Item = (&'a TN, &'a Fijo)>) -> (String, String, bool) {
+        let (mut tipos, mut valores, mut cambia) = (Vec::new(), Vec::new(), false);
+        for (t, x) in son {
+            let (lt, v) = self.fijo(t, x);
+            cambia |= lt != self.ty(t);
+            valores.push(format!("{lt} {v}"));
+            tipos.push(lt);
+        }
+        (tipos.join(", "), valores.join(", "), cambia)
+    }
+
+    /// Un valor de tipo `t` que no cambia, y su tipo de LLVM. Un caso con datos lleva otro que ocupa lo mismo, con sus campos en
+    /// lugar de la carga, y lo que lo tiene dentro también: la dirección es lo único que se usa de ellos.
+    fn fijo(&mut self, t: &TN, x: &Fijo) -> (String, String) {
+        match (x, self.norm(t)) {
+            (Fijo::Lista(v), TN::Array(el, _)) => self.iguales(&el, v),
+            (Fijo::Registro(v), TN::Rec(n)) => {
+                let campos = &self.prog.registro(&n).to_vec();
+                let (tipos, valores, cambia) = self.seguidos(campos.iter().map(|c| &c.1).zip(v));
+                (if cambia { format!("{{ {tipos} }}") } else { self.ty(t) }, format!("{{ {valores} }}"))
+            }
+            (Fijo::Caso(k, v), e) if !v.is_empty() => {
+                let campos = self.variantes(&e)[*k].1.clone();
+                let sobra = self.palabras_carga(&e) * 8 - self.tam_estructura(&campos).0;
+                let (tipos, valores, _) = self.seguidos(campos.iter().zip(v));
+                // `[0 x i64]` no ocupa, pero pone lo que le sigue donde empieza la carga.
+                (format!("{{ i32, [0 x i64], {{ {tipos} }}, [{sobra} x i8] }}"),
+                 format!("{{ i32 {k}, [0 x i64] zeroinitializer, {{ {tipos} }} {{ {valores} }}, [{sobra} x i8] zeroinitializer }}"))
+            }
+            _ => (self.ty(t), self.suelto(t, x)),
+        }
+    }
+
+    /// Lo de `fijo` que no cambia de tipo. Un texto y una lista llevan `cap` 0: su memoria es del programa.
+    fn suelto(&mut self, t: &TN, x: &Fijo) -> String {
         match (x, self.norm(t)) {
             (Fijo::Int(v), _) => Gen::constante(*v, self.entero(t).expect("un entero")),
             (Fijo::Float(x), _) => format!("0x{:016X}", x.to_bits()),
@@ -146,13 +180,8 @@ impl<'m> Gen<'m> {
                 let (p, l) = self.cad(s.as_bytes());
                 format!("{{ ptr {p}, i64 {l}, i64 0 }}")
             }
-            (Fijo::Lista(v), TN::Array(el, _)) => format!("[{}]", self.seguidos(v.iter().map(|x| (&*el, x)))),
             (Fijo::Lista(v), TN::List(el)) => format!("{{ ptr {}, i64 {}, i64 0 }}", self.tabla_de(&el, v), v.len()),
-            (Fijo::Registro(v), TN::Rec(n)) => {
-                let campos = &self.prog.registro(&n).to_vec();
-                format!("{{ {} }}", self.seguidos(campos.iter().map(|c| &c.1).zip(v)))
-            }
-            (Fijo::Caso(k), t) => match self.palabras_carga(&t) {
+            (Fijo::Caso(k, _), t) => match self.palabras_carga(&t) {
                 0 => format!("{{ i32 {k} }}"),
                 n => format!("{{ i32 {k}, [{n} x i64] zeroinitializer }}"),
             },
@@ -160,17 +189,16 @@ impl<'m> Gen<'m> {
         }
     }
 
-    /// Una `List` o un registro constantes: `@l.N`. De una lista, da dónde están sus elementos y cuántos son.
+    /// Una constante que es una lista, un registro o un caso: `@l.N`. De una lista, da dónde están sus elementos y cuántos son.
     pub fn fija(&mut self, k: usize) -> Option<(String, usize)> {
         if let Some(t) = self.fijas.get(&k) {
             return t.clone();
         }
         let f = &self.prog.fijas[k];
-        let t = self.ty(&f.ty);
-        let (vale, da) = match (&f.vale, &f.ty) {
+        let ((t, vale), da) = match (&f.vale, &f.ty) {
             (Fijo::Lista(v), TN::List(el)) => {
                 let t = self.tabla_de(el, v);
-                (format!("{{ ptr {t}, i64 {}, i64 0 }}", v.len()), Some((t, v.len())))
+                (("%vec".into(), format!("{{ ptr {t}, i64 {}, i64 0 }}", v.len())), Some((t, v.len())))
             }
             (x, t) => (self.fijo(t, x), None),
         };

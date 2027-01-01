@@ -2,6 +2,7 @@
 //! porque los diagnósticos y la traza la citan.
 
 use crate::Pos;
+use std::sync::Arc;
 
 #[derive(Debug, Clone)]
 pub struct Programa {
@@ -407,14 +408,38 @@ impl Expr {
         if let ExprK::Block(b) = &self.k { b.mayor() } else { None }
     }
 
-    /// Una constante que es una `List` o un registro, o una parte de ella: está siempre en el mismo sitio del programa, y no es
-    /// de nadie.
+    /// Una constante que es una `List`, un registro o un caso de una enumeración, o una parte de ella: está siempre en el mismo
+    /// sitio del programa, y no es de nadie.
     pub fn es_fija(&self) -> bool {
         match &self.k {
             ExprK::Index { base, .. } | ExprK::Field { base, .. } => base.es_fija(),
-            ExprK::Cte { tipo, .. } => tipo.nombre == "List" || matches!(self.escrito().k, ExprK::RecordLit { .. }),
+            ExprK::Cte { tipo, .. } => tipo.nombre != "Array" && !matches!(self.escrito().k, ExprK::Int(_) | ExprK::Float(_) | ExprK::Str(_) | ExprK::Bool(_) | ExprK::Unary { .. }),
             _ => false,
         }
+    }
+
+    /// Si es un caso con datos, `Cosa.Algo(3)` o `(Cosa.Algo)(3)`: su enumeración, su nombre y ellos. La de `Some(3)` no tiene
+    /// nombre.
+    pub fn con_datos(&self) -> Option<(&str, &str, &[Arg])> {
+        let (de, caso, args) = match &self.k {
+            ExprK::Method { recv, nombre, args } => (Some(recv), nombre, args),
+            ExprK::Call { callee, args } => match &callee.k {
+                ExprK::Field { base, nombre } => (Some(base), nombre, args),
+                ExprK::Var(n) if matches!(n.as_str(), "Some" | "Ok" | "Err") => (None, n, args),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        match de.map(|d| &d.k) {
+            None => Some(("", caso, args)),
+            Some(ExprK::Var(en)) => Some((en, caso, args)),
+            _ => None,
+        }
+    }
+
+    /// Una constante que es un caso sin datos de una enumeración: si se entrega, es como escribirlo ahí.
+    pub fn es_sin_datos(&self) -> bool {
+        matches!(self.k, ExprK::Cte { .. }) && matches!(self.escrito().k, ExprK::Field { .. } | ExprK::Var(_))
     }
 
     /// Lo que vale una constante, o esto mismo.
@@ -520,7 +545,7 @@ pub enum ExprK {
     Unit,
     Var(String),
     /// Una constante: su nombre, su tipo y su valor ya calculado, un literal. La escribe `modulos.rs`.
-    Cte { nombre: String, tipo: Tipo, valor: Box<Expr> },
+    Cte { nombre: String, tipo: Tipo, valor: Arc<Expr> },
     /// `old(expr)`; `id` distingue cada `old` para guardar su valor al entrar en la función.
     Old { expr: Box<Expr>, id: u32 },
     /// `ref lugar`: un préstamo de solo lectura guardado en una variable (solo como valor de un `let`).

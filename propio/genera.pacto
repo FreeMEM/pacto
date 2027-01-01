@@ -26,6 +26,7 @@ use propio.moldes
 use propio.moldes.{De, Gen, a_i64, carga, constante, dos_fijos, fijo, grande, guarda, lee_de, nombre, norma, que, ty}
 use propio.nombres
 use propio.tipador
+use propio.tipador.{Suya}
 use propio.tipos
 
 /// La función que se escribe.
@@ -617,18 +618,30 @@ fn tabla(g: mut Gen, p: ref Paso) -> Text effects { alloc } {
     moldes.tabla(mut g, ref f"[{p.cuantos} x {suyo}] [{son}]")
 }
 
-/// Una `List` o un registro constantes: `@l.N`. De una lista, da dónde están sus elementos; de un registro, `no`.
+/// Un valor que no cambia: su tipo de LLVM, y él.
+type Fijo {
+    como: Text,
+    vale: Text,
+}
+
+/// Unos valores que no cambian: sus tipos, ellos con su tipo delante, y si alguno es de otro tipo que el suyo.
+type Seguidos {
+    tipos: Text,
+    valores: Text,
+    cambia: Bool,
+}
+
+/// Una constante que es una lista, un registro o un caso: `@l.N`. De una lista, da dónde están sus elementos; de otra cosa, `no`.
 fn fija(g: mut Gen, k: U32) -> Text effects { alloc } {
     while g.fijas.len() <= k { g.fijas.push(""); }
     if g.fijas[k] != "" { return g.fijas[k].copy(); }
     let suya = g.m.t.fijas[k].copy();
-    let como = ty(mut g, suya.tipo);
     let es_lista = base.forma(ref g.m.t.c, suya.n) == Forma.Elementos;
     let da = if es_lista { tabla_de(mut g, suya.n, suya.tipo) } else { "no" };
-    let vale = if es_lista {
-        f"{{ ptr {da}, i64 {base.cuantos(ref g.m.t.c, suya.n)}, i64 0 }}"
+    let Fijo { como, vale } = if es_lista {
+        Fijo { como: "%vec", vale: f"{{ ptr {da}, i64 {base.cuantos(ref g.m.t.c, suya.n)}, i64 0 }}" }
     } else {
-        escrito_en_fija(mut g, suya.n, suya.tipo)
+        en_fija(mut g, suya.n, suya.tipo)
     };
     g.globales.push(f"@l.{k} = private unnamed_addr constant {como} {vale}");
     g.fijas[k] = da.copy();
@@ -637,49 +650,87 @@ fn fija(g: mut Gen, k: U32) -> Text effects { alloc } {
 
 /// Los elementos de la lista del nodo `n`, de tipo `tipo`, en una tabla del programa.
 fn tabla_de(g: mut Gen, n: U32, tipo: U32) -> Text effects { alloc } {
+    if base.cuantos(ref g.m.t.c, n) == 0 { return "null"; }
+    let Fijo { como, vale } = iguales(mut g, n, tipo);
+    moldes.tabla(mut g, ref f"{como} {vale}")
+}
+
+/// Los elementos de la lista del nodo `n`, de tipo `tipo`, y de qué tipo son juntos: un Array, o una estructura si alguno cambia el
+/// suyo.
+fn iguales(g: mut Gen, n: U32, tipo: U32) -> Fijo effects { alloc } {
+    let uno = moldes.dentro(mut g, tipo);
     let hay = base.cuantos(ref g.m.t.c, n);
-    if hay == 0 { return "null"; }
-    let son = elementos(mut g, n, tipo);
-    let uno = moldes.dentro(mut g, tipo);
-    let como = ty(mut g, uno);
-    moldes.tabla(mut g, ref f"[{hay} x {como}] [{son}]")
+    let mut son = Seguidos { tipos: "", valores: "", cambia: false };
+    for j in 0..hay { junta(mut g, mut son, base.hijo(ref g.m.t.c, n, j), uno); }
+    if son.cambia { return Fijo { como: f"{{ {son.tipos} }}", vale: f"{{ {son.valores} }}" }; }
+    Fijo { como: f"[{hay} x {ty(mut g, uno)}]", vale: f"[{son.valores}]" }
 }
 
-/// Los elementos de la lista del nodo `n`, cada uno con su tipo delante.
-fn elementos(g: mut Gen, n: U32, tipo: U32) -> Text effects { alloc } {
-    let uno = moldes.dentro(mut g, tipo);
-    let mut son = "";
-    for j in 0..base.cuantos(ref g.m.t.c, n) {
-        if j > 0 { son += ", "; }
-        son += ty(mut g, uno) + " ";
-        son += escrito_en_fija(mut g, base.hijo(ref g.m.t.c, n, j), uno);
+/// Añade a unos valores seguidos el del nodo `n`, de tipo `tipo`.
+fn junta(g: mut Gen, son: mut Seguidos, n: U32, tipo: U32) effects { alloc } {
+    let Fijo { como, vale } = en_fija(mut g, n, tipo);
+    if son.valores != "" {
+        son.tipos += ", ";
+        son.valores += ", ";
     }
-    son
+    if como != ty(mut g, tipo) { son.cambia = true; }
+    son.tipos += como;
+    son.valores += como + " ";
+    son.valores += vale;
 }
 
-/// Una constante, o una parte de ella, la del nodo `n`, escrita. Un texto y una lista llevan `cap` 0: su memoria es del programa.
-fn escrito_en_fija(g: mut Gen, entero: U32, tipo: U32) -> Text effects { alloc } {
+/// Una constante, o una parte de ella, la del nodo `n`. Un caso con datos lleva otro tipo que ocupa lo mismo, con sus campos en
+/// lugar de la carga, y lo que lo tiene dentro también: la dirección es lo único que se usa de ellos.
+fn en_fija(g: mut Gen, entero: U32, tipo: U32) -> Fijo effects { alloc } {
     let n = base.sin_constante(ref g.m.t.c, entero);
     match base.forma(ref g.m.t.c, n) {
-        Forma.Elementos => {
-            if que(mut g, tipo) == De.Array { return f"[{elementos(mut g, n, tipo)}]"; }
-            return f"{{ ptr {tabla_de(mut g, n, tipo)}, i64 {base.cuantos(ref g.m.t.c, n)}, i64 0 }}";
-        },
+        Forma.Elementos => { if que(mut g, tipo) == De.Array { return iguales(mut g, n, tipo); } },
         Forma.RegistroDado => {
             let t = norma(mut g, tipo);
             let suyos = moldes.campos(mut g, t);
-            let mut son = "";
-            for j, x in tipador.en_sus_campos(mut g.m.t.c, n) {
-                if j > 0 { son += ", "; }
-                son += ty(mut g, suyos[j]) + " ";
-                son += escrito_en_fija(mut g, x, suyos[j]);
-            }
-            return f"{{ {son} }}";
+            let mut son = Seguidos { tipos: "", valores: "", cambia: false };
+            for j, x in tipador.en_sus_campos(mut g.m.t.c, n) { junta(mut g, mut son, x, suyos[j]); }
+            let como = if son.cambia { f"{{ {son.tipos} }}" } else { ty(mut g, tipo) };
+            return Fijo { como, vale: f"{{ {son.valores} }}" };
         },
-        Forma.Miembro => {
+        Forma.Llamada | Forma.Metodo => {
+            let t = norma(mut g, tipo);
+            let Suya { cual, tipos: suyos } = tipador.del_caso(mut g.m.t, n, t);
+            let sobra = moldes.sobra(mut g, t, cual);
+            let mut son = Seguidos { tipos: "", valores: "", cambia: false };
+            for j, suyo in suyos {
+                let dado = base.hijo(ref g.m.t.c, n, j + 1);
+                junta(mut g, mut son, base.hijo(ref g.m.t.c, dado, 0), suyo);
+            }
+            // `[0 x i64]` no ocupa, pero pone lo que le sigue donde empieza la carga.
+            let dentro = f"{{ {son.tipos} }} {{ {son.valores} }}";
+            return Fijo {
+                como: f"{{ i32, [0 x i64], {{ {son.tipos} }}, [{sobra} x i8] }}",
+                vale: f"{{ i32 {cual}, [0 x i64] zeroinitializer, {dentro}, [{sobra} x i8] zeroinitializer }}",
+            };
+        },
+        _ => {},
+    }
+    let como = ty(mut g, tipo);
+    Fijo { como, vale: suelto(mut g, n, tipo) }
+}
+
+/// Lo de `en_fija` que no cambia de tipo. Un texto y una lista llevan `cap` 0: su memoria es del programa.
+fn suelto(g: mut Gen, n: U32, tipo: U32) -> Text effects { alloc } {
+    match base.forma(ref g.m.t.c, n) {
+        Forma.Elementos => {
+            return f"{{ ptr {tabla_de(mut g, n, tipo)}, i64 {base.cuantos(ref g.m.t.c, n)}, i64 0 }}";
+        },
+        // `None` es el primero.
+        Forma.Miembro | Forma.Variable => {
             let t = norma(mut g, tipo);
             let suyo = base.nombre_del_dato(mut g.m.t.c, n);
-            let cual = first(k for k, v in tipador.variantes(ref g.m.t, t) if v == suyo).unwrap_or(0);
+            let es_nada = base.forma(ref g.m.t.c, n) == Forma.Variable;
+            let cual = if es_nada {
+                0
+            } else {
+                first(k for k, v in tipador.variantes(ref g.m.t, t) if v == suyo).unwrap_or(0)
+            };
             let hay = moldes.hueco(mut g, t);
             return if hay == 0 { f"{{ i32 {cual} }}" } else { f"{{ i32 {cual}, [{hay} x i64] zeroinitializer }}" };
         },

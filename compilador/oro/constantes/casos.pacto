@@ -1,0 +1,106 @@
+module casos level 1
+
+// Una constante también puede ser un caso con datos, un Option o un Result, sueltos o dentro de un registro o de una lista.
+
+use util.escala
+use util.escala.{DO, Modo, Nota}
+
+type Tecla {
+    nombre: Text,
+    nota: Option[Nota],
+    dedo: Option[U8],
+}
+
+enum Forma {
+    Punto,
+    Circulo(radio: F32),
+    Caja(ancho: U32, alto: U16),
+    Letrero(t: Text, tecla: Tecla),
+    Lados(l: Array[U16, 3], fino: Bool),
+    Grupo(l: List[Forma]),
+}
+
+const LADO: U32 = 20;
+const QUIZA: Option[U8] = Some(7);
+const NADIE: Option[U8] = None;
+const SALUDO: Option[Text] = Some("hola");
+const BIEN: Result[U64, Text] = Ok(3);
+const MAL: Result[U64, Text] = Err("no hay");
+const PUNTO: Forma = Forma.Punto;
+const CAJA: Forma = Forma.Caja(LADO * 2, 65535);
+const ESC: Tecla = Tecla { nombre: "Esc", dedo: NADIE, nota: None };
+const TECLAS: List[Tecla] = [ESC, Tecla { nombre: "Z", nota: Some(DO), dedo: QUIZA }];
+
+const FORMAS: List[Forma] = [
+    PUNTO,
+    Forma.Circulo(0.1),
+    CAJA,
+    Forma.Letrero("uno", Tecla { nombre: "X", nota: None, dedo: Some(2) }),
+    Forma.Lados([3, 4, 5], true),
+    Forma.Grupo([CAJA, Forma.Grupo([]), PUNTO]),
+];
+
+const MODOS: List[Modo] = [escala.COMUN, escala.Modo.Otro("dórico"), Modo.Menor];
+const DENTRO: Option[List[Option[Text]]] = Some([None, SALUDO]);
+const FALLO: Option[IoError] = Some(IoError.Invalid("ruta"));
+
+fn area(f: ref Forma) -> U64 {
+    match f {
+        Forma.Punto => 0,
+        Forma.Circulo(r) => if r > 0.0 { 1 } else { 2 },
+        Forma.Caja(a, b) => a * b,
+        Forma.Letrero(t, tecla) => t.len() + tecla.dedo.unwrap_or(0),
+        Forma.Lados(l, fino) => if fino { l[0] + l[2] } else { 0 },
+        Forma.Grupo(l) => sum(area(ref x) for x in l),
+    }
+}
+
+fn forma['a](k: U64) -> ref['a] Forma { ref FORMAS[k % FORMAS.len()] }
+
+fn suelta['a]() -> ref['a] Forma { ref PUNTO }
+
+fn pulsa(d: Option[U8]) -> U64 { d.unwrap_or(0) }
+
+fn come(f: Forma) -> U64 { area(ref f) }
+
+fn main(out: Key[Console]) effects { console.print, alloc, par } {
+    out.print(f"{QUIZA} {NADIE} {SALUDO} {BIEN} {MAL} {PUNTO} {CAJA} {FALLO} {DENTRO}");
+    for f in FORMAS { out.print(f"{f}: {area(ref f)}"); }
+    for t in TECLAS {
+        if let Some(n) = t.nota { out.print(f"{t.nombre} toca {n.nombre} con {t.dedo}"); } else { out.print(t.nombre); }
+    }
+    for m in MODOS { match m { Modo.Otro(t) => out.print(t), _ => out.print(f"{m}") } }
+    // Se miran donde están.
+    if let Some(t) = SALUDO { out.print(f"{t} {t.len()}"); }
+    match MAL { Ok(n) => out.print(f"{n}"), Err(e) => out.print(e) }
+    let r = ref CAJA;
+    let p = ref PUNTO;
+    out.print(
+        f"{area(ref r)} {area(ref p)} {area(ref forma(9))} {area(ref suelta())} {SALUDO.is_some()} {NADIE.is_none()}",
+    );
+    out.print(f"{QUIZA == TECLAS[1].dedo} {FORMAS[2] == CAJA} {FORMAS[-1] == Forma.Grupo([])} {BIEN == MAL}");
+    // Los números se copian solos, y un caso sin datos es como escribirlo.
+    let a = QUIZA;
+    let mut b = QUIZA;
+    b = NADIE;
+    out.print(f"{a} {b} {pulsa(QUIZA)} {pulsa(TECLAS[0].dedo)} {come(PUNTO)} {come(CAJA.copy())}");
+    // La copia es de quien la hace.
+    let mut suyas = FORMAS.copy();
+    match mut suyas[3] {
+        Forma.Letrero(t, tecla) => {
+            t = "otro";
+            tecla.nota = Some(DO.copy());
+        },
+        _ => {},
+    }
+    suyas[0] = PUNTO;
+    suyas.push(Forma.Circulo(2.5));
+    out.print(f"{suyas[3]} {suyas.len()} {FORMAS[3]} {FORMAS == suyas}");
+    let mut s = SALUDO.copy();
+    let t = s.take();
+    out.print(f"{s} {t} {SALUDO}");
+    // En los hilos.
+    let mut l: List[U64] = [0; 6];
+    par for i in 0..6 with mut l { l[i] = area(ref FORMAS[i]) + pulsa(QUIZA); }
+    out.print(f"{l}");
+}
