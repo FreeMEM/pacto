@@ -113,6 +113,27 @@ pub fn iguales(d: Destino) -> List[Text] effects { alloc } {
     todo
 }
 
+/// Lo que da `hash()`. De un texto, el resumen FNV-1a de sus bytes; de un entero, sus 64 bits mezclados (SplitMix64); de un decimal,
+/// los suyos como `F64`, con un solo cero y un solo `NaN`. Lo mismo hacen los intérpretes.
+pub fn resume() -> List[Text] effects { alloc } {
+    [
+        "define internal i64 @pacto.resume(ptr %t) #2 {", "entrada:", "  %p = load ptr, ptr %t",
+        "  %ln = getelementptr %vec, ptr %t, i32 0, i32 1", "  %n = load i64, ptr %ln", "  br label %mira", "mira:",
+        "  %i = phi i64 [ 0, %entrada ], [ %i1, %otro ]",
+        "  %h = phi i64 [ -3750763034362895579, %entrada ], [ %h2, %otro ]", "  %mas = icmp ult i64 %i, %n",
+        "  br i1 %mas, label %otro, label %ya", "otro:", "  %pb = getelementptr i8, ptr %p, i64 %i",
+        "  %b = load i8, ptr %pb", "  %b64 = zext i8 %b to i64", "  %h1 = xor i64 %h, %b64",
+        "  %h2 = mul i64 %h1, 1099511628211", "  %i1 = add i64 %i, 1", "  br label %mira", "ya:", "  ret i64 %h", "}",
+        "define internal i64 @pacto.mezcla(i64 %n) alwaysinline {", "  %a = lshr i64 %n, 30", "  %b = xor i64 %n, %a",
+        "  %c = mul i64 %b, -4658895280553007687", "  %d = lshr i64 %c, 27", "  %e = xor i64 %c, %d",
+        "  %f = mul i64 %e, -7723592293110705685", "  %g = lshr i64 %f, 31", "  %h = xor i64 %f, %g", "  ret i64 %h",
+        "}", "define internal i64 @pacto.mezcla_decimal(double %x) alwaysinline {", "  %y = fadd double %x, 0.0",
+        "  %b = bitcast double %y to i64", "  %no = fcmp uno double %y, 0.0",
+        "  %n = select i1 %no, i64 9221120237041090560, i64 %b", "  %h = call i64 @pacto.mezcla(i64 %n)",
+        "  ret i64 %h", "}",
+    ]
+}
+
 /// Cómo se suelta la memoria. Con `par for`, cada hilo lleva su cuenta de llamadas anidadas, y la de lo reservado la lleva
 /// pacto-rt.
 pub fn suelta(con_hilos: Bool) -> List[Text] effects { alloc } {

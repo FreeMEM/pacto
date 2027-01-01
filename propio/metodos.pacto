@@ -114,6 +114,18 @@ fn lee_decimal(m: mut Monton, v: ref Valor) -> Valor effects { alloc } {
     valores.algo(mut m, valores.decimal(x, false))
 }
 
+/// Lo que da `hash()`: lo mismo que `arranque.resume`.
+fn resume(m: ref Monton, v: ref Valor) -> U64 {
+    let n = match v.clase {
+        Clase.Texto => return valores.texto(ref m, ref v).hash(),
+        Clase.Decimal => decimal.de_f64(v.x),
+        _ => if v.uno == 1 { 0 -% v.m } else { v.m },
+    };
+    let n = (n ^ n >> 30) *% 13787848793156543929;
+    let n = (n ^ n >> 27) *% 10723151780598845931;
+    n ^ n >> 31
+}
+
 /// Lo que da un método. `v`: de quién es. `a`: lo que recibe.
 pub fn hace(
     m: mut Monton,
@@ -131,6 +143,7 @@ pub fn hace(
         Met.Copia => Ok(valores.copia(mut m, ref v)),
         Met.Largo => Ok(valores.natural(largo(ref m, ref v))),
         Met.LargoEnBytes => Ok(valores.natural(valores.texto(ref m, ref v).byte_len())),
+        Met.Resume => Ok(valores.natural(resume(ref m, ref v))),
         Met.EstaVacio => Ok(valores.logico(match v.clase {
             Clase.Texto => valores.texto(ref m, ref v).is_empty(),
             _ => largo(ref m, ref v) == 0,

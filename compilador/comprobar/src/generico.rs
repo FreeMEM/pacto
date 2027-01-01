@@ -443,10 +443,11 @@ impl<'a> Comprobador<'a> {
         }
     }
 
-    /// `c.valor = v` y `l[i] = v` donde el sitio es de un genérico o lleva un `T`: tiene que ser justo su tipo.
+    /// `c.valor = v` y `l[i] = v` donde el sitio lleva un `T`, dentro o en lo que declara el genérico del que es: tiene que ser justo su
+    /// tipo. El campo `List[U32]` de un genérico es como el de cualquier registro.
     /// Si no es de esos, `false`, y no mira nada.
     pub(crate) fn check_destino_generico(&mut self, destino: &Expr, valor: &Expr, act: &T) -> bool {
-        /// El tipo de un lugar, y si se llega a él por un registro genérico.
+        /// El tipo de un lugar, y si es de un campo que un registro genérico declara con un `T`.
         fn lugar(c: &Comprobador, e: &Expr) -> Option<(T, bool)> {
             match &e.k {
                 ExprK::Var(n) => Some((c.lookup(n)?.ty, false)),
@@ -455,12 +456,13 @@ impl<'a> Comprobador<'a> {
                     Some((c.base_of(&t)?.args.first().cloned().flatten(), g))
                 }
                 ExprK::Field { base, nombre } => {
-                    let (t, g) = lugar(c, base)?;
-                    let t = c.base_of(&t);
+                    let t = c.base_of(&lugar(c, base)?.0);
                     let n = t.as_ref()?.name.clone();
                     let campo = c.records.get(&n)?.campos.iter().find(|x| &x.nombre == nombre)?;
                     let params = c.params_de(&n);
-                    Some((sustituir(&Some(from_node(&campo.tipo)), params, &c.solucion_de(&t)), g || !params.is_empty()))
+                    let suyo = from_node(&campo.tipo);
+                    let lleva_t = params.iter().any(|p| nombra_ty(&suyo, &p.0));
+                    Some((sustituir(&Some(suyo), params, &c.solucion_de(&t)), lleva_t))
                 }
                 _ => None,
             }

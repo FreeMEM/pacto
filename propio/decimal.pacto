@@ -150,6 +150,29 @@ fn diez_a_la(n: I64) -> Largo effects { alloc } {
 /// Los bits de lo que no cabe.
 pub fn infinito() -> U64 { 2047 << 52 }
 
+/// Los bits de un F64 que ya está hecho. Hay un solo cero y un solo `NaN`.
+pub fn de_f64(x: F64) -> U64 {
+    if x != x { return 2047 << 52 | 1 << 51; }
+    if x == 0.0 { return 0; }
+    let signo: U64 = if x < 0.0 { 1 << 63 } else { 0 };
+    let mut a = x.abs();
+    if a - a != 0.0 { return signo | infinito(); }
+    // Doblar y partir por la mitad es exacto: hasta que las 53 cifras quedan delante de la coma.
+    let mut dos: U64 = 1075;
+    while a >= 9007199254740992.0 {
+        a = a / 2.0;
+        dos += 1;
+    }
+    while a < 4503599627370496.0 and dos > 1 {
+        a = a * 2.0;
+        dos -= 1;
+    }
+    let cifras: U64 = a.to_i64();
+    // Los más pequeños no llevan el 1 de delante.
+    if cifras < 1 << 52 { return signo | cifras; }
+    signo | dos << 52 | cifras & ((1 << 52) - 1)
+}
+
 /// Los bits de un F64. `de_32`: los del F32 más cercano a él, puesto en un F64.
 pub fn en_bits(t: ref Text, de_32: Bool) -> U64 effects { alloc } {
     let suyo = lee(ref t);

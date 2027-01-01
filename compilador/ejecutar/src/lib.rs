@@ -1233,6 +1233,7 @@ impl<'p> Interprete<'p> {
             "copy" => r.copia(),
             "len" => Valor::Int(largo(&r)),
             "byte_len" => Valor::Int(texto(&r).len() as i128),
+            "hash" => Valor::Int(resume(&r) as i128),
             "bytes" => lista(texto(&r).bytes().map(|b| Valor::Int(b as i128)).collect()),
             "utf8" => {
                 let Valor::List(l) = &r else { return Ok(none()) };
@@ -1525,6 +1526,20 @@ impl<'p> Interprete<'p> {
             }
         Ok(())
     }
+}
+
+/// Lo que da `hash()`: lo mismo que `RESUME`, en `llvm/src/lib.rs`.
+fn resume(v: &Valor) -> u64 {
+    let n = match v {
+        Valor::Str(s) => return s.bytes().fold(0xCBF2_9CE4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01B3)),
+        Valor::Int(n) => *n as u64,
+        Valor::Float(x, _) if x.is_nan() => 0x7FF8_0000_0000_0000,
+        Valor::Float(x, _) => (x + 0.0).to_bits(),
+        _ => 0,
+    };
+    let n = (n ^ n >> 30).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    let n = (n ^ n >> 27).wrapping_mul(0x94D0_49BB_1331_11EB);
+    n ^ n >> 31
 }
 
 /// Lo que entra o sale por la red, para la traza: de los bytes, solo cuántos son.

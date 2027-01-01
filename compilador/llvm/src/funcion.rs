@@ -753,6 +753,13 @@ impl F<'_, '_> {
         self.c.load(&et, &p)
     }
 
+    /// `x` con más bits: `como` dice la instrucción y de qué tipo viene.
+    fn convierte(&mut self, como: &str, x: &str, a: &str) -> String {
+        let r = self.c.t();
+        self.c.i(format!("{r} = {como} {x} to {a}"));
+        r
+    }
+
     fn pos_args(&mut self, pos: pacto_sintaxis::Pos) -> String {
         let f = self.nombre_fn(None);
         format!("i32 {}, i32 {}, {f}", crate::linea(&pos), pos.columna)
@@ -791,6 +798,25 @@ impl F<'_, '_> {
                 let p = self.ptr_op(&ops[0]);
                 let lp = self.c.gep("%vec", &p, "i32 0, i32 1");
                 self.c.load("i64", &lp)
+            }
+            "m.hash" => {
+                let con = match &recv_t {
+                    TN::Text => format!("resume(ptr {}", self.ptr_op(&ops[0])),
+                    TN::Float(b) => {
+                        let x = self.op(&ops[0]);
+                        let x = if *b == 32 { self.convierte("fpext float", &x, "double") } else { x };
+                        format!("mezcla_decimal(double {x}")
+                    }
+                    TN::Int(t) => {
+                        let x = self.op(&ops[0]);
+                        let como = format!("{} i{}", if t.con_signo { "sext" } else { "zext" }, t.bits);
+                        format!("mezcla(i64 {}", if t.bits == 64 { x } else { self.convierte(&como, &x, "i64") })
+                    }
+                    t => panic!("hash de {t:?}"),
+                };
+                let r = self.c.t();
+                self.c.i(format!("{r} = call i64 @pacto.{con})"));
+                r
             }
             "m.es_nulo" => {
                 let v = self.op(&ops[0]);

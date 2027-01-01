@@ -1,0 +1,44 @@
+module hash level 1
+
+// `x.hash()` resume un número o un texto en un U64: dos iguales dan siempre el mismo, en cualquier máquina.
+type Nota = U8 where value < 11
+
+fn de[T: Ord](x: T) -> U64 { x.hash() }
+
+fn iguales[T: Num](x: T, y: T) -> Bool { x.hash() == y.hash() }
+
+fn enteros(out: ref Key[Console]) effects { console.print, alloc } {
+    let menos: I8 = -1;
+    let mayor: U64 = 18446744073709551615;
+    let nota: Nota = 7;
+    let siete: U16 = 7;
+    // De un entero cuenta lo que vale, no su tipo.
+    out.print(f"{menos.hash()} {mayor.hash()} {siete.hash()} {nota.hash()} {7.hash()} {0.hash()}");
+}
+
+fn textos(out: ref Key[Console]) effects { console.print, alloc } {
+    out.print(f"{"".hash()} {"a".hash()} {"foobar".hash()} {"ñandú".hash()}");
+    let t = " foobar ";
+    out.print(t.trim().hash() == "foobar".hash());
+}
+
+fn decimales(out: ref Key[Console]) effects { console.print, alloc } {
+    let corto: F32 = 0.1;
+    let cero = 0.0;
+    // Un solo cero y un solo NaN.
+    out.print(f"{1.5.hash()} {corto.hash()} {corto.to_f64().hash()} {cero.hash()} {(-cero).hash()}");
+    out.print(f"{(cero / cero).hash()} {(-cero / cero).hash()} {(1.0 / cero).hash()} {(-1.0 / cero).hash()}");
+    let mut chico = 1.0;
+    for _ in 0..1074 { chico = chico / 2.0; }
+    let mut grande = 9007199254740991.0;
+    for _ in 0..971 { grande = grande * 2.0; }
+    out.print(f"{chico.hash()} {(chico * 3.0).hash()} {grande.hash()} {(-chico * 4503599627370496.0).hash()}");
+    out.print(f"{(chico * 4503599627370495.0).hash()} {9007199254740992.0.hash()}");
+}
+
+fn main(out: Key[Console]) effects { console.print, alloc } {
+    enteros(ref out);
+    textos(ref out);
+    decimales(ref out);
+    out.print(f"{de("a")} {de(7)} {de(0.5)} {iguales(1, 2)} {iguales(0.0, -0.0)}");
+}

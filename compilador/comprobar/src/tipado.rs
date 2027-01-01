@@ -2111,7 +2111,7 @@ impl<'p> Tipador<'p> {
             _ => TN::Desconocido,
         };
         let (esp_arg, ret): (Option<TN>, TN) = match nombre {
-            "len" | "byte_len" => (None, TN::Int(U64)),
+            "len" | "byte_len" | "hash" => (None, TN::Int(U64)),
             "con_cero" | "utf8" => (None, opt(TN::Text)),
             "bytes" => (None, lista(TN::Int(IntT { con_signo: false, bits: 8 }))),
             "es_nulo" | "is_empty" | "is_some" | "is_none" | "is_ok" | "is_err" => (None, TN::Bool),
