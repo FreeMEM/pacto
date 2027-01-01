@@ -222,14 +222,7 @@ pub fn es_del_sistema(t: ref Tipos, n: U32) -> Bool {
     let s = ref t.s;
     es_entero(ref t, n)
         or es_decimal(ref t, n)
-        or n == s.logico
-        or n == s.texto
-        or n == s.unidad
-        or n == s.lista
-        or n == s.array
-        or n == s.opcion
-        or n == s.resultado
-        or n == s.llave
+        or n in [s.logico, s.texto, s.unidad, s.lista, s.array, s.opcion, s.resultado, s.llave]
 }
 
 /// Las enumeraciones que trae el sistema.
@@ -238,9 +231,7 @@ pub fn del_preludio(t: ref Tipos) -> List[U32] effects { alloc } {
 }
 
 /// Si es una de ellas.
-pub fn es_del_preludio(t: ref Tipos, n: U32) -> Bool {
-    n == t.s.ioerror or n == t.s.runerror or n == t.s.neterror or n == t.s.netevent
-}
+pub fn es_del_preludio(t: ref Tipos, n: U32) -> Bool { n in [t.s.ioerror, t.s.runerror, t.s.neterror, t.s.netevent] }
 
 /// Por qué no arranca un programa al que no se le da esa llave.
 pub fn no_concedida(llave: ref Text) -> Text effects { alloc } {
@@ -284,7 +275,7 @@ pub fn nombra(t: ref Tipos, k: U32, n: U32) -> Bool {
 }
 
 /// Si es un número que aún no tiene tipo.
-pub fn es_literal(t: ref Tipos, k: U32) -> Bool { k != 0 and (k == t.b.entero or k == t.b.decimal) }
+pub fn es_literal(t: ref Tipos, k: U32) -> Bool { k != 0 and k in [t.b.entero, t.b.decimal] }
 
 /// Junta lo que se sabe de un mismo tipo por dos sitios: `Option[?]` y `Option[U64]` son `Option[U64]`.
 pub fn funde(t: mut Tipos, a: U32, b: U32) -> U32 effects { alloc } {

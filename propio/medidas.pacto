@@ -40,7 +40,8 @@ fn medida(b: ref List[U8], i: mut U64) -> Option[Cuanto] effects { alloc } {
     if i == de { return Some(Cuanto.Nada); }
     if i > de + 1 and b[de] == b'0' { return None; }
     let n = lexico.trozo_de(ref b, de, i).parse_u64();
-    match n { Some(n) => Some(Cuanto.Escrita(n)), None => None }
+    let n = n?;
+    Some(Cuanto.Escrita(n))
 }
 
 /// Lo que va detrás de los dos puntos, con `{}` donde haya una expresión.
@@ -91,7 +92,7 @@ pub fn consejo(s: ref Text) -> Text effects { alloc } {
     let mut k = b.len();
     while k > 0 {
         k -= 1;
-        if b[k] < 128 or b[k] > 191 { break; }
+        if b[k] not in 128..=191 { break; }
     }
     if not b.is_empty() and b[k] not in b'0'..=b'9' {
         let r = lexico.trozo_de(ref b, 0, k);

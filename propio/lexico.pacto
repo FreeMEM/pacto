@@ -123,7 +123,7 @@ fn es_hexadecimal(c: U8) -> Bool { es_cifra(c) or (c in b'A'..=b'F') or (c in b'
 fn letra(b: ref List[U8], i: U64) -> U64 {
     let c = byte(ref b, i);
     if (c in b'A'..=b'Z') or (c in b'a'..=b'z') or c == b'_' { return 1; }
-    if c < 194 or c > 223 { return 0; }
+    if c not in 194..=223 { return 0; }
     let alto: U64 = c - 192;
     let bajo: U64 = byte(ref b, i + 1) % 64;
     let n = alto * 64 + bajo;
@@ -139,7 +139,7 @@ fn letra(b: ref List[U8], i: U64) -> U64 {
 pub fn es_mayuscula(b: ref List[U8], i: U64) -> Bool {
     let c: U64 = byte(ref b, i);
     if c < 128 { return c in b'A'..=b'Z'; }
-    if c < 194 or c > 223 { return false; }
+    if c not in 194..=223 { return false; }
     let n = (c - 192) * 64 + byte(ref b, i + 1) % 64;
     // Van por parejas, la mayúscula delante, salvo en dos tramos, donde cae en los impares.
     let impares = (n in 313..=328) or (n in 377..=382);
@@ -202,7 +202,7 @@ fn sin_cerrar(linea: U64, columna: U64) -> Fallo effects { alloc } {
 fn avanza(l: mut Lector, hasta: U64) {
     while l.i < hasta {
         // Los bytes 128 a 191 siguen una letra que ya se ha contado.
-        if l.b[l.i] < 128 or l.b[l.i] > 191 { l.columna += 1; }
+        if l.b[l.i] not in 128..=191 { l.columna += 1; }
         l.i += 1;
     }
 }
@@ -273,7 +273,7 @@ fn trozo(l: ref Lector, desde: U64, es_f: Bool, linea: U64, columna: U64) -> Res
             continue;
         }
         t.push(c);
-        if c < 128 or c > 191 { letras += 1; }
+        if c not in 128..=191 { letras += 1; }
         j += 1;
     }
     Err(sin_cerrar(linea, columna))
@@ -415,7 +415,7 @@ fn un_byte(l: ref Lector, j: U64) -> Result[U8, Fallo] effects { alloc } {
             "escríbela como texto: \"…\".bytes() da todos los suyos",
         ));
     }
-    if c < 32 or c > 126 {
+    if c not in 32..=126 {
         return Err(mal_byte(
             ref l,
             "en b'…' va una letra que se vea",

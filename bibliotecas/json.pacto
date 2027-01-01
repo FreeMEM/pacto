@@ -144,7 +144,7 @@ fn objeto(l: ref List[U8], va: mut U64, hondo: U64) -> Result[Json, Text] effect
 fn sigue(l: ref List[U8], va: mut U64, cierra: U8) -> Result[Bool, Text] {
     espacios(ref l, mut va);
     let c = toca(ref l, va);
-    if c != cierra and c != b',' {
+    if c not in [cierra, b','] {
         return Err(if cierra == b']' { "se esperaba ',' o ']'" } else { "se esperaba ',' o '}'" });
     }
     va += 1;
@@ -261,7 +261,7 @@ fn letra(l: ref List[U8], va: mut U64, da: mut List[U8]) -> Result[(), Text] eff
         }
         va += 2;
         let otra = cuatro(ref l, mut va)?;
-        if otra < 56320 or otra > 57343 { return Err("a esa letra le falta la otra mitad"); }
+        if otra not in 56320..=57343 { return Err("a esa letra le falta la otra mitad"); }
         n = 65536 + (n - 55296) * 1024 + (otra - 56320);
     }
     if n < 128 {

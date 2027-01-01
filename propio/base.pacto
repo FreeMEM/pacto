@@ -468,7 +468,7 @@ pub fn entra(c: mut Comprobador, n: U32) effects { alloc } {
 /// Si es un número escrito mayor que 0, de los que caben en un U64.
 pub fn es_un_tamano(t: ref Text) -> Bool effects { alloc } {
     let b = t.bytes();
-    for x in b { if x < b'0' or x > b'9' { return false; } }
+    for x in b { if x not in b'0'..=b'9' { return false; } }
     t != "0" and (b.len() < 20 or (b.len() == 20 and t <= "18446744073709551615"))
 }
 
@@ -486,15 +486,15 @@ pub fn se_copia(c: mut Comprobador, t: U32) -> Bool effects { alloc } {
     let args = tipos.cuantos(ref c.t, t);
     if args == 0 and c.d.se_copian.contains(n) { return true; }
     if tipos.es_entero(ref c.t, n) or tipos.es_decimal(ref c.t, n) { return true; }
-    if n == c.t.s.logico or n == c.t.s.unidad or n == c.t.s.cptr { return true; }
-    if args == 0 and (n == c.t.s.entero or n == c.t.s.decimal) { return true; }
+    if n in [c.t.s.logico, c.t.s.unidad, c.t.s.cptr] { return true; }
+    if args == 0 and n in [c.t.s.entero, c.t.s.decimal] { return true; }
     if es_forma(ref c, n, Forma.Refinado) and not c.circulares.contains(n) {
         let base = hijo(ref c, declarada(ref c, n), 1);
         let suya = tipo_en(mut c, base);
         return se_copia(mut c, suya);
     }
     if es_forma(ref c, n, Forma.Enumeracion) { return campos_de(ref c, declarada(ref c, n)).is_empty(); }
-    if n == c.t.s.opcion or n == c.t.s.resultado {
+    if n in [c.t.s.opcion, c.t.s.resultado] {
         for k in 0..args {
             let a = tipos.arg(ref c.t, t, k);
             if not se_copia(mut c, a) { return false; }
@@ -601,7 +601,7 @@ pub fn mira_tipo(c: mut Comprobador, t: U32, f: U32, guardado: Bool, dentro: Boo
     if not tipos.es_del_sistema(ref c.t, n) and not es_tipo(ref c, n) {
         mal_con(mut c, "E0702", f"tipo desconocido '{como}'", f, otro_tipo(ref c, ref como, f));
     }
-    let lleva = if n == c.t.s.lista or n == c.t.s.opcion { 1 }
+    let lleva = if n in [c.t.s.lista, c.t.s.opcion] { 1 }
         else if n == c.t.s.resultado { 2 }
         else if es_tipo(ref c, n) { params_de(ref c, declarada(ref c, n)).len() }
         else { 0 };
@@ -827,7 +827,7 @@ pub fn es_num(c: ref Comprobador, t: U32) -> Bool {
 
 /// Si es el nombre de un número, también de uno sin tipo.
 pub fn es_numero(c: ref Comprobador, n: U32) -> Bool {
-    tipos.es_entero(ref c.t, n) or tipos.es_decimal(ref c.t, n) or n == c.t.s.entero or n == c.t.s.decimal
+    tipos.es_entero(ref c.t, n) or tipos.es_decimal(ref c.t, n) or n in [c.t.s.entero, c.t.s.decimal]
 }
 
 // --- qué vale por qué ---

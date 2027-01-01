@@ -1122,7 +1122,7 @@ type Hueco {
 
 /// Las letras de un trozo.
 fn letras(b: ref List[U8], desde: U64, hasta: U64) -> U64 {
-    let n = count(b[i] < 128 or b[i] > 191 for i in desde..hasta);
+    let n = count(b[i] not in 128..=191 for i in desde..hasta);
     n
 }
 
@@ -1370,9 +1370,7 @@ fn con_huecos(sale: ref List[U8], huecos: ref List[Hueco]) -> List[U8] effects {
 
 /// Quita los espacios del final de los comentarios.
 fn recorta(b: ref List[U8], c: mut List[Comentario]) {
-    for mut x in c {
-        while b[x.hasta - 1] == b' ' or b[x.hasta - 1] == b'\t' or b[x.hasta - 1] == b'\r' { x.hasta -= 1; }
-    }
+    for mut x in c { while b[x.hasta - 1] in [b' ', b'\t', b'\r'] { x.hasta -= 1; } }
 }
 
 /// Un programa, escrito de su única forma.
